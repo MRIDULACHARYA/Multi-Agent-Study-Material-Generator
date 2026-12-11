@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     groq_api_key: str = Field(default_factory=lambda: resolve_secret("GROQ_API_KEY", ""))
     groq_model: str = Field(default="openai/gpt-oss-120b")
     groq_base_url: str = Field(default="https://api.groq.com/openai/v1")
+    groq_max_completion_tokens: int = Field(default=8192, ge=1024, le=32768)
 
     # Gemini API (Embeddings only for RAG FAISS index)
     gemini_api_key: str = Field(default_factory=lambda: resolve_secret("GEMINI_API_KEY", ""))

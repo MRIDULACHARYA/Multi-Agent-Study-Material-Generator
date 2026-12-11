@@ -4,18 +4,26 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import logging
 import re
 from typing import Any, Coroutine, Optional, TypeVar
 
 from crewai import Crew, Process, Task
 from pydantic import BaseModel
 
+from config.settings import get_settings
 from src.crew.agents import (
     build_accuracy_reviewer_agent,
     build_content_analyst_agent,
     build_crew_groq_llm,
     build_quiz_creator_agent,
 )
+from src.llm.groq_factory import (
+    DEFAULT_GROQ_MAX_COMPLETION_TOKENS,
+    is_length_limit_error,
+)
+
+logger = logging.getLogger(__name__)
 from src.crew.models import (
     AccuracyReviewOutput,
     CrewGenerationResult,
@@ -93,10 +101,17 @@ class StudyCrewRunner:
         self.llm = llm
         self.verbose = verbose
 
-    def _get_llm(self) -> Any:
+    def _get_llm(self, max_completion_tokens: Optional[int] = None) -> Any:
         if self.llm is not None:
+            if max_completion_tokens is not None and hasattr(self.llm, "max_completion_tokens"):
+                current = getattr(self.llm, "max_completion_tokens", None)
+                if current is None or current < max_completion_tokens:
+                    try:
+                        setattr(self.llm, "max_completion_tokens", max_completion_tokens)
+                    except Exception:
+                        pass
             return self.llm
-        return build_crew_groq_llm()
+        return build_crew_groq_llm(max_completion_tokens=max_completion_tokens)
 
     def _build_generation_crew(
         self,
@@ -104,6 +119,9 @@ class StudyCrewRunner:
         passages: list[RetrievedPassage],
         num_mcqs: int = 4,
         num_descriptive: int = 2,
+        *,
+        concise_retry: bool = False,
+        max_completion_tokens: Optional[int] = None,
     ) -> tuple[str, str, Crew, Task, Task, Task]:
         clean_topic = topic.strip()
         if not clean_topic:
@@ -112,7 +130,7 @@ class StudyCrewRunner:
             raise ValueError("At least one RetrievedPassage is required.")
 
         formatted_context = StudyMaterialRetriever.format_context(passages)
-        llm = self._get_llm()
+        llm = self._get_llm(max_completion_tokens=max_completion_tokens)
 
         content_analyst = build_content_analyst_agent(llm=llm, verbose=self.verbose)
         quiz_creator = build_quiz_creator_agent(llm=llm, verbose=self.verbose)
@@ -122,6 +140,7 @@ class StudyCrewRunner:
             agent=content_analyst,
             topic=clean_topic,
             formatted_context=formatted_context,
+            concise_retry=concise_retry,
         )
         quiz_task = create_quiz_generation_task(
             agent=quiz_creator,
@@ -130,6 +149,7 @@ class StudyCrewRunner:
             notes_task=notes_task,
             num_mcqs=num_mcqs,
             num_descriptive=num_descriptive,
+            concise_retry=concise_retry,
         )
         review_task = create_accuracy_review_task(
             agent=accuracy_reviewer,
@@ -137,6 +157,7 @@ class StudyCrewRunner:
             formatted_context=formatted_context,
             notes_task=notes_task,
             quiz_task=quiz_task,
+            concise_retry=concise_retry,
         )
 
         crew = Crew(
@@ -154,12 +175,15 @@ class StudyCrewRunner:
         study_notes: StudyNotesOutput,
         current_quiz: QuizOutput,
         review: AccuracyReviewOutput,
+        *,
+        concise_retry: bool = False,
+        max_completion_tokens: Optional[int] = None,
     ) -> tuple[Crew, Task, Task]:
         if not passages:
             raise ValueError("Passages are required for revision.")
 
         formatted_context = StudyMaterialRetriever.format_context(passages)
-        llm = self._get_llm()
+        llm = self._get_llm(max_completion_tokens=max_completion_tokens)
 
         quiz_creator = build_quiz_creator_agent(llm=llm, verbose=self.verbose)
         accuracy_reviewer = build_accuracy_reviewer_agent(llm=llm, verbose=self.verbose)
@@ -168,8 +192,9 @@ class StudyCrewRunner:
             agent=quiz_creator,
             topic=topic,
             formatted_context=formatted_context,
-            current_quiz_json=current_quiz.model_dump_json(indent=2),
-            review_json=review.model_dump_json(indent=2),
+            current_quiz_json=current_quiz.model_dump_json(),
+            review_json=review.model_dump_json(),
+            concise_retry=concise_retry,
         )
 
         # Anchor notes context for the Accuracy Reviewer using a lightweight synthetic context string.
@@ -188,6 +213,7 @@ class StudyCrewRunner:
             formatted_context=formatted_context,
             notes_task=notes_summary_task,
             quiz_task=revision_task,
+            concise_retry=concise_retry,
         )
 
         crew = Crew(
@@ -205,29 +231,48 @@ class StudyCrewRunner:
         num_mcqs: int = 4,
         num_descriptive: int = 2,
     ) -> CrewGenerationResult:
-        """Asynchronously execute the 3-agent CrewAI pipeline via crew.kickoff_async()."""
-        clean_topic, formatted_context, crew, notes_task, quiz_task, review_task = (
-            self._build_generation_crew(
-                topic=topic,
-                passages=passages,
-                num_mcqs=num_mcqs,
-                num_descriptive=num_descriptive,
+        """Asynchronously execute the 3-agent CrewAI pipeline via crew.akickoff()."""
+        retry_limit = max(
+            get_settings().groq_max_completion_tokens,
+            DEFAULT_GROQ_MAX_COMPLETION_TOKENS,
+        )
+        last_exc: Optional[BaseException] = None
+        for attempt in range(2):
+            concise_retry = attempt > 0
+            max_tokens_override = retry_limit if concise_retry else None
+            clean_topic, formatted_context, crew, notes_task, quiz_task, review_task = (
+                self._build_generation_crew(
+                    topic=topic,
+                    passages=passages,
+                    num_mcqs=num_mcqs,
+                    num_descriptive=num_descriptive,
+                    concise_retry=concise_retry,
+                    max_completion_tokens=max_tokens_override,
+                )
             )
-        )
-        await (crew.akickoff() if hasattr(crew, "akickoff") else crew.kickoff_async())
-
-        study_notes = _extract_task_model(notes_task, StudyNotesOutput)
-        quiz = _extract_task_model(quiz_task, QuizOutput)
-        review = _extract_task_model(review_task, AccuracyReviewOutput)
-
-        return CrewGenerationResult(
-            topic=clean_topic,
-            retrieved_passages=[p.model_dump() for p in passages],
-            formatted_context=formatted_context,
-            study_notes=study_notes,
-            quiz=quiz,
-            review=review,
-        )
+            try:
+                await (crew.akickoff() if hasattr(crew, "akickoff") else crew.kickoff_async())
+                study_notes = _extract_task_model(notes_task, StudyNotesOutput)
+                quiz = _extract_task_model(quiz_task, QuizOutput)
+                review = _extract_task_model(review_task, AccuracyReviewOutput)
+                return CrewGenerationResult(
+                    topic=clean_topic,
+                    retrieved_passages=[p.model_dump() for p in passages],
+                    formatted_context=formatted_context,
+                    study_notes=study_notes,
+                    quiz=quiz,
+                    review=review,
+                )
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0 and is_length_limit_error(exc):
+                    logger.warning(
+                        "CrewAI generation hit token length limit; retrying once with concise prompts and max_completion_tokens=%d.",
+                        retry_limit,
+                    )
+                    continue
+                raise
+        raise RuntimeError(f"CrewAI generation failed after length-limit retry: {last_exc}") from last_exc
 
     def run_from_passages(
         self,
@@ -296,19 +341,39 @@ class StudyCrewRunner:
         current_quiz: QuizOutput,
         review: AccuracyReviewOutput,
     ) -> tuple[QuizOutput, AccuracyReviewOutput]:
-        """Asynchronously regenerate flagged questions via crew.kickoff_async()."""
-        crew, revision_task, re_review_task = self._build_revision_crew(
-            topic=topic,
-            passages=passages,
-            study_notes=study_notes,
-            current_quiz=current_quiz,
-            review=review,
+        """Asynchronously regenerate flagged questions via crew.akickoff() with length retry."""
+        retry_limit = max(
+            get_settings().groq_max_completion_tokens,
+            DEFAULT_GROQ_MAX_COMPLETION_TOKENS,
         )
-        await (crew.akickoff() if hasattr(crew, "akickoff") else crew.kickoff_async())
-
-        revised_quiz = _extract_task_model(revision_task, QuizOutput)
-        updated_review = _extract_task_model(re_review_task, AccuracyReviewOutput)
-        return revised_quiz, updated_review
+        last_exc: Optional[BaseException] = None
+        for attempt in range(2):
+            concise_retry = attempt > 0
+            max_tokens_override = retry_limit if concise_retry else None
+            crew, revision_task, re_review_task = self._build_revision_crew(
+                topic=topic,
+                passages=passages,
+                study_notes=study_notes,
+                current_quiz=current_quiz,
+                review=review,
+                concise_retry=concise_retry,
+                max_completion_tokens=max_tokens_override,
+            )
+            try:
+                await (crew.akickoff() if hasattr(crew, "akickoff") else crew.kickoff_async())
+                revised_quiz = _extract_task_model(revision_task, QuizOutput)
+                updated_review = _extract_task_model(re_review_task, AccuracyReviewOutput)
+                return revised_quiz, updated_review
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0 and is_length_limit_error(exc):
+                    logger.warning(
+                        "CrewAI revision hit token length limit; retrying once with concise prompts and max_completion_tokens=%d.",
+                        retry_limit,
+                    )
+                    continue
+                raise
+        raise RuntimeError(f"CrewAI revision failed after length-limit retry: {last_exc}") from last_exc
 
     def revise_flagged_questions(
         self,

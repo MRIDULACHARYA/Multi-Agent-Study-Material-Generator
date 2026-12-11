@@ -6,28 +6,41 @@ from crewai import Agent, Task
 
 from src.crew.models import AccuracyReviewOutput, QuizOutput, StudyNotesOutput
 
+_CONCISE_GUIDANCE = (
+    "Keep every field concise (1-2 crisp sentences per explanation or bullet) "
+    "so the complete JSON response fits cleanly without truncation."
+)
+_CONCISE_RETRY_GUIDANCE = (
+    "LENGTH-LIMIT RETRY: Be ultra-concise (1 short sentence per explanation, key point, "
+    "or issue; brief key_points; no redundant prose) so the complete JSON is never truncated."
+)
+
+
+def _brevity_note(concise_retry: bool) -> str:
+    return _CONCISE_RETRY_GUIDANCE if concise_retry else _CONCISE_GUIDANCE
+
 
 def create_study_notes_task(
     agent: Agent,
     topic: str,
     formatted_context: str,
+    *,
+    concise_retry: bool = False,
 ) -> Task:
     """Task 1: Synthesize grounded, cited study notes from retrieved passages."""
     return Task(
         description=(
-            f"Analyze the retrieved course passages for the topic '{topic}' and produce "
-            "structured, student-friendly study notes.\n\n"
-            "STRICT GROUNDING RULES:\n"
-            "1. Use ONLY facts explicitly present in the Retrieved Passages below.\n"
-            "2. Never invent external facts, formulas, dates, or examples.\n"
-            "3. Every section must include exact citations in the format '[filename, p. N]' "
-            "matching the passage headers.\n"
-            "4. Assign sequential section_ids such as NOTE-1, NOTE-2, etc.\n\n"
+            f"Create structured study notes for '{topic}' using ONLY the Retrieved Passages.\n"
+            "RULES:\n"
+            "- No external facts, formulas, dates, or examples.\n"
+            "- Assign section_ids NOTE-1, NOTE-2, ... (2-4 focused sections).\n"
+            "- Include exact '[filename, p. N]' citations matching passage headers.\n"
+            f"- {_brevity_note(concise_retry)}\n\n"
             f"RETRIEVED PASSAGES:\n{formatted_context}"
         ),
         expected_output=(
-            "A valid StudyNotesOutput JSON object containing topic, overview, "
-            "cited sections (NOTE-1, NOTE-2, ...), and cited key_terms."
+            "Concise valid StudyNotesOutput JSON with topic, overview, cited sections "
+            "(NOTE-1..), and cited key_terms."
         ),
         agent=agent,
         output_pydantic=StudyNotesOutput,
@@ -41,25 +54,26 @@ def create_quiz_generation_task(
     notes_task: Task,
     num_mcqs: int = 4,
     num_descriptive: int = 2,
+    *,
+    concise_retry: bool = False,
 ) -> Task:
     """Task 2: Generate MCQs and descriptive questions grounded in retrieved passages."""
     return Task(
         description=(
-            f"Using ONLY the Retrieved Passages below and the Content Analyst's study notes "
-            f"for '{topic}', generate {num_mcqs} multiple-choice questions (MCQs) and "
-            f"{num_descriptive} descriptive questions.\n\n"
-            "STRICT RULES:\n"
-            "1. Each MCQ must have question_id ('MCQ-1', 'MCQ-2', ...), exactly 4 distinct options, "
-            "correct_answer (matching one of the 4 options verbatim), a grounded explanation, "
-            "source filename, 1-indexed integer page, and citation '[filename, p. N]'.\n"
-            "2. Each descriptive question must have question_id ('DESC-1', ...), question, "
-            "model_answer, grading_points, source filename, 1-indexed integer page, and citation.\n"
-            "3. Do NOT include any question whose answer cannot be verified directly from the passages.\n\n"
+            f"Generate {num_mcqs} MCQs and {num_descriptive} descriptive questions for '{topic}' "
+            "using ONLY the Retrieved Passages and study notes.\n"
+            "RULES:\n"
+            "- MCQs: question_id 'MCQ-1'.., 4 distinct concise options, verbatim correct_answer, "
+            "short explanation, source, 1-indexed int page, citation '[filename, p. N]'.\n"
+            "- Descriptive: question_id 'DESC-1'.., question, concise model_answer, "
+            "2-3 short grading_points, source, 1-indexed int page, citation.\n"
+            "- Omit any claim not directly verifiable in the passages.\n"
+            f"- {_brevity_note(concise_retry)}\n\n"
             f"RETRIEVED PASSAGES:\n{formatted_context}"
         ),
         expected_output=(
-            f"A valid QuizOutput JSON object containing {num_mcqs} MCQs and "
-            f"{num_descriptive} descriptive_questions with source and page citations."
+            f"Concise valid QuizOutput JSON with {num_mcqs} MCQs and "
+            f"{num_descriptive} descriptive_questions and exact citations."
         ),
         agent=agent,
         context=[notes_task],
@@ -73,28 +87,24 @@ def create_accuracy_review_task(
     formatted_context: str,
     notes_task: Task,
     quiz_task: Task,
+    *,
+    concise_retry: bool = False,
 ) -> Task:
     """Task 3: Audit notes and quiz items for factual support and valid citations."""
     return Task(
         description=(
-            f"Audit the Content Analyst's study notes and the Quiz Creator's questions for "
-            f"'{topic}' against the Retrieved Passages below.\n\n"
-            "AUDIT CRITERIA:\n"
-            "1. Evaluate every study-note section (NOTE-*) and every question (MCQ-*, DESC-*).\n"
-            "2. Classify each item's status strictly as SUPPORTED, PARTIALLY_SUPPORTED, or UNSUPPORTED.\n"
-            "3. Check whether citation_valid is true (source filename and page exist in passages "
-            "and actually support the item) and answer_accurate is true.\n"
-            "4. Set recommended_action to KEEP (if SUPPORTED and valid), REVISE (if fixable), "
-            "or REJECT (if unsupported or contradicted).\n"
-            "5. Populate unsupported_or_flagged_ids with all item_ids that are NOT SUPPORTED "
-            "or have citation_valid=false or answer_accurate=false.\n"
-            "6. Set overall_verdict to 'NEEDS_REVISION' if unsupported_or_flagged_ids is non-empty, "
-            "otherwise 'APPROVED'.\n\n"
+            f"Audit all study-note sections (NOTE-*) and questions (MCQ-*, DESC-*) for '{topic}' "
+            "against the Retrieved Passages.\n"
+            "CRITERIA:\n"
+            "- status: SUPPORTED, PARTIALLY_SUPPORTED, or UNSUPPORTED.\n"
+            "- Verify citation_valid (filename+page exist and support item) and answer_accurate.\n"
+            "- recommended_action: KEEP, REVISE, or REJECT.\n"
+            "- List every non-SUPPORTED or invalid item_id in unsupported_or_flagged_ids.\n"
+            "- overall_verdict: 'NEEDS_REVISION' if unsupported_or_flagged_ids is non-empty, else 'APPROVED'.\n"
+            f"- {_brevity_note(concise_retry)}\n\n"
             f"RETRIEVED PASSAGES:\n{formatted_context}"
         ),
-        expected_output=(
-            "A valid AccuracyReviewOutput JSON object auditing every note section and question."
-        ),
+        expected_output="Concise valid AccuracyReviewOutput JSON auditing every item.",
         agent=agent,
         context=[notes_task, quiz_task],
         output_pydantic=AccuracyReviewOutput,
@@ -107,23 +117,23 @@ def create_quiz_revision_task(
     formatted_context: str,
     current_quiz_json: str,
     review_json: str,
+    *,
+    concise_retry: bool = False,
 ) -> Task:
     """Revision task: Regenerate or fix flagged/unsupported questions using reviewer feedback."""
     return Task(
         description=(
-            f"Revise the quiz for '{topic}' based strictly on the Accuracy Reviewer's feedback "
-            "and the Retrieved Passages.\n\n"
-            "REVISION RULES:\n"
-            "1. Keep all items marked KEEP unchanged.\n"
-            "2. For every item marked REVISE or REJECT, rewrite or replace it so that the question, "
-            "options, correct_answer/model_answer, explanation, source, page, and citation are "
-            "100% supported by the Retrieved Passages.\n"
-            "3. Preserve sequential question_ids (MCQ-1.., DESC-1..).\n\n"
+            f"Revise the quiz for '{topic}' using Reviewer feedback and Retrieved Passages.\n"
+            "RULES:\n"
+            "- Keep KEEP items unchanged; rewrite/replace REVISE or REJECT items so all fields "
+            "are 100% supported with valid source, page, and '[filename, p. N]' citation.\n"
+            "- Preserve sequential question_ids (MCQ-1.., DESC-1..).\n"
+            f"- {_brevity_note(concise_retry)}\n\n"
             f"CURRENT QUIZ:\n{current_quiz_json}\n\n"
             f"REVIEW FEEDBACK:\n{review_json}\n\n"
             f"RETRIEVED PASSAGES:\n{formatted_context}"
         ),
-        expected_output="A revised, valid QuizOutput JSON object with all items grounded and cited.",
+        expected_output="Concise valid QuizOutput JSON with all items grounded and cited.",
         agent=agent,
         output_pydantic=QuizOutput,
     )

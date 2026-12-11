@@ -119,6 +119,7 @@ def test_llm_factories_and_settings_validation(monkeypatch: pytest.MonkeyPatch) 
     default_settings = Settings(groq_api_key="gsk-dummy-test-key", gemini_api_key="test-dummy-key-for-init")
     assert default_settings.groq_model == "openai/gpt-oss-120b"
     assert default_settings.groq_base_url == "https://api.groq.com/openai/v1"
+    assert default_settings.groq_max_completion_tokens == 8192
     assert default_settings.gemini_embedding_model == "models/gemini-embedding-001"
     assert not hasattr(gemini_factory, "get_gemini_llm")
     assert not hasattr(default_settings, "gemini_model")
@@ -131,6 +132,7 @@ def test_llm_factories_and_settings_validation(monkeypatch: pytest.MonkeyPatch) 
         assert groq_cfg["model"] == "openai/gpt-oss-120b"
         assert groq_cfg["provider"] == "openai"
         assert groq_cfg["base_url"] == "https://api.groq.com/openai/v1"
+        assert groq_cfg["max_completion_tokens"] == 8192
 
         client = get_groq_client(api_key="gsk-dummy-test-key")
         assert str(client.base_url).rstrip("/") == "https://api.groq.com/openai/v1"
@@ -141,19 +143,36 @@ def test_llm_factories_and_settings_validation(monkeypatch: pytest.MonkeyPatch) 
         class _MiniSchema(BaseModel):
             verdict: str
 
-        fake_client = SimpleNamespace(
-            beta=SimpleNamespace(
-                chat=SimpleNamespace(
-                    completions=SimpleNamespace(
-                        parse=lambda **_: SimpleNamespace(
-                            choices=[SimpleNamespace(message=SimpleNamespace(parsed=_MiniSchema(verdict="OK"), content=json.dumps({"verdict": "OK"})))]
+        from openai import LengthFinishReasonError
+
+        calls: list[dict] = []
+
+        def _parse_with_length_retry(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise LengthFinishReasonError(
+                    completion=SimpleNamespace(usage=SimpleNamespace(completion_tokens=3072))  # type: ignore[arg-type]
+                )
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            parsed=_MiniSchema(verdict="OK"),
+                            content=json.dumps({"verdict": "OK"}),
                         )
                     )
-                )
+                ]
             )
+
+        fake_client = SimpleNamespace(
+            beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=_parse_with_length_retry)))
         )
         parsed = invoke_groq_structured("test", _MiniSchema, client=fake_client)  # type: ignore[arg-type]
         assert parsed.verdict == "OK"
+        assert len(calls) == 2
+        assert calls[0]["max_completion_tokens"] == 8192
+        assert calls[1]["max_completion_tokens"] == 8192
+        assert "concise" in calls[1]["messages"][0]["content"].lower()
     finally:
         get_settings.cache_clear()
 

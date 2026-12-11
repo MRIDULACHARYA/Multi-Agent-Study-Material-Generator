@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any, Optional
 
 from crewai import LLM, Agent
 
-from config.settings import get_settings
 from src.llm.groq_factory import get_groq_llm_config
 
 
@@ -16,6 +14,7 @@ def build_crew_groq_llm(
     temperature: float = 0.2,
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
+    max_completion_tokens: Optional[int] = None,
 ) -> LLM:
     """Create a CrewAI LLM instance backed by Groq's OpenAI-compatible API."""
     llm_config = get_groq_llm_config(
@@ -23,6 +22,7 @@ def build_crew_groq_llm(
         temperature=temperature,
         api_key=api_key,
         base_url=base_url,
+        max_completion_tokens=max_completion_tokens,
     )
     return LLM(**llm_config)
 
@@ -32,14 +32,12 @@ def build_content_analyst_agent(llm: Any, verbose: bool = False) -> Agent:
     return Agent(
         role="Content Analyst",
         goal=(
-            "Analyze retrieved course passages and synthesize clear, structured, "
-            "easy-to-understand study notes with accurate source filename and page citations, "
-            "without ever introducing unsupported information."
+            "Synthesize concise, structured study notes strictly from retrieved passages "
+            "with exact '[filename, p. N]' citations and zero unsupported facts."
         ),
         backstory=(
-            "You are a meticulous academic curriculum analyst. You read retrieved textbook "
-            "and lecture handouts carefully, organize key ideas into logical study sections, "
-            "define essential terms, and attach exact '[filename, p. N]' citations to every claim."
+            "You are a precise academic curriculum analyst who distills passages into "
+            "concise cited study sections and key terms without filler."
         ),
         llm=llm,
         allow_delegation=False,
@@ -52,14 +50,12 @@ def build_quiz_creator_agent(llm: Any, verbose: bool = False) -> Agent:
     return Agent(
         role="Quiz Creator",
         goal=(
-            "Generate rigorous 4-option MCQs (with correct answers and explanations) and "
-            "descriptive questions (with model answers and grading points) strictly from the "
-            "retrieved course material, attaching exact source and page citations to every question."
+            "Generate grounded 4-option MCQs and descriptive questions strictly from "
+            "retrieved passages with concise explanations and '[filename, p. N]' citations."
         ),
         backstory=(
-            "You are an experienced university assessment designer. You craft unambiguous "
-            "multiple-choice questions with plausible distractors and thought-provoking "
-            "descriptive questions whose answers are 100% verifiable from the provided passages."
+            "You are a concise university assessment designer who writes unambiguous "
+            "questions whose answers and explanations are 100% verifiable from source text."
         ),
         llm=llm,
         allow_delegation=False,
@@ -72,14 +68,12 @@ def build_accuracy_reviewer_agent(llm: Any, verbose: bool = False) -> Agent:
     return Agent(
         role="Accuracy Reviewer",
         goal=(
-            "Audit all generated study notes and quiz questions against the retrieved passages, "
-            "classify every item as SUPPORTED, PARTIALLY_SUPPORTED, or UNSUPPORTED, flag "
-            "incorrect answers or missing/inaccurate citations, and recommend KEEP, REVISE, or REJECT."
+            "Audit study notes and quiz items against retrieved passages, classify each as "
+            "SUPPORTED, PARTIALLY_SUPPORTED, or UNSUPPORTED, and recommend KEEP, REVISE, or REJECT."
         ),
         backstory=(
-            "You are a strict academic quality auditor and fact-checker. You compare every "
-            "note section, MCQ option, correct answer, explanation, and descriptive model answer "
-            "directly against the source text, ensuring zero hallucinations reach students or teachers."
+            "You are a strict academic auditor who checks claims, answers, and citations "
+            "directly against source passages with crisp, non-verbose verdicts."
         ),
         llm=llm,
         allow_delegation=False,

@@ -63,6 +63,9 @@ def test_three_distinct_agents_and_groq_llm_wiring(monkeypatch: pytest.MonkeyPat
         assert llm.provider == "openai"
         assert llm.model == "openai/gpt-oss-120b"
         assert llm.base_url == "https://api.groq.com/openai/v1"
+        assert llm.max_completion_tokens == 8192
+        params = llm._prepare_completion_params(messages=[{"role": "user", "content": "hi"}])
+        assert params["max_completion_tokens"] == 8192
     finally:
         get_settings.cache_clear()
 
@@ -77,6 +80,9 @@ def test_three_distinct_agents_and_groq_llm_wiring(monkeypatch: pytest.MonkeyPat
     assert analyst.llm.model == "openai/gpt-oss-120b"
     assert creator.llm.model == "openai/gpt-oss-120b"
     assert reviewer.llm.model == "openai/gpt-oss-120b"
+    assert analyst.llm.max_completion_tokens == 8192
+    assert creator.llm.max_completion_tokens == 8192
+    assert reviewer.llm.max_completion_tokens == 8192
     assert not analyst.allow_delegation
     assert not creator.allow_delegation
     assert not reviewer.allow_delegation
@@ -222,6 +228,48 @@ def test_sync_crew_inside_running_event_loop_colab_compat(
     result = asyncio.run(_inside_running_loop())
     assert isinstance(result, CrewGenerationResult)
     assert result.quiz.mcqs[0].question_id == "MCQ-1"
+
+
+def test_crew_length_limit_triggers_single_concise_retry(
+    sample_retriever: StudyMaterialRetriever,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify LengthFinishReasonError triggers a single concise retry and recovers cleanly."""
+    from types import SimpleNamespace
+    from crewai import Crew
+    from openai import LengthFinishReasonError
+
+    original_akickoff = Crew.akickoff
+    attempt_counter = {"count": 0}
+    seen_descriptions: list[str] = []
+
+    async def _fail_once_on_length(self: Crew, *args: object, **kwargs: object) -> object:
+        attempt_counter["count"] += 1
+        seen_descriptions.append(self.tasks[0].description)
+        if attempt_counter["count"] == 1:
+            raise LengthFinishReasonError(
+                completion=SimpleNamespace(usage=SimpleNamespace(completion_tokens=3072))  # type: ignore[arg-type]
+            )
+        return await original_akickoff(self, *args, **kwargs)
+
+    monkeypatch.setattr(Crew, "akickoff", _fail_once_on_length)
+
+    mock_llm = DeterministicMockCrewLLM(
+        model="mock-groq-openai/gpt-oss-120b",
+        responses=[
+            _build_mock_notes_json(),
+            _build_initial_quiz_with_unsupported_item_json(),
+            _build_flagged_review_json(),
+        ],
+    )
+    runner = StudyCrewRunner(retriever=sample_retriever, llm=mock_llm, verbose=False)
+    result = runner.run(topic="Deadlocks and CPU Scheduling", top_k=4, num_mcqs=2, num_descriptive=1)
+
+    assert attempt_counter["count"] == 2
+    assert "LENGTH-LIMIT RETRY" not in seen_descriptions[0]
+    assert "LENGTH-LIMIT RETRY" in seen_descriptions[1]
+    assert isinstance(result, CrewGenerationResult)
+    assert len(result.quiz.mcqs) == 2
 
 
 def test_live_crewai_with_groq_if_configured() -> None:
