@@ -16,7 +16,7 @@ def build_crew_gemini_llm(
     temperature: float = 0.2,
     api_key: Optional[str] = None,
 ) -> LLM:
-    """Create a CrewAI LLM instance backed by Gemini 2.5 Flash via existing config/factory."""
+    """Create a CrewAI LLM instance backed by Gemini 3.5 Flash-Lite via existing config/factory."""
     settings = get_settings()
     resolved_key = api_key or settings.require_gemini_key()
     if api_key is None:

@@ -42,7 +42,7 @@ General-purpose LLMs frequently hallucinate facts, fabricate page citations, or 
 
 1. Extract text page-by-page from uploaded PDFs while retaining `source` and 1-indexed `page` metadata.
 2. Index and retrieve semantically relevant chunks using **LangChain**, **Gemini Embeddings**, and **FAISS** (CPU-only, Colab-ready).
-3. Orchestrate three specialized **CrewAI** agents (**Content Analyst**, **Quiz Creator**, **Accuracy Reviewer**) using **Gemini 2.5 Flash**.
+3. Orchestrate three specialized **CrewAI** agents (**Content Analyst**, **Quiz Creator**, **Accuracy Reviewer**) using **Gemini 3.5 Flash-Lite**.
 4. Run an independent verification specialist in a **separate FastAPI OS process** implementing the official **Agent-to-Agent (A2A) protocol**.
 5. Coordinate shared state, CrewAI-vs-A2A **conflict detection**, bounded auto-revision (max 2 retries), and **LangGraph `interrupt()` HITL approval**.
 6. Trigger **n8n** webhooks for persistent logging and real email delivery, then confirm arrival via **IMAP inbox verification**.
@@ -53,7 +53,7 @@ General-purpose LLMs frequently hallucinate facts, fabricate page citations, or 
 
 | Layer | Technology |
 | :--- | :--- |
-| **LLM & Embeddings** | Google Gemini API (`gemini-2.5-flash`, `models/gemini-embedding-001`) |
+| **LLM & Embeddings** | Google Gemini API (`gemini-3.5-flash-lite`, `models/gemini-embedding-001`) |
 | **RAG & Vector Store** | LangChain (`langchain`, `langchain-google-genai`), `pypdf`, `faiss-cpu` |
 | **Multi-Agent Collaboration** | CrewAI (`Agent`, `Task`, `Crew`, `Process.sequential`) |
 | **External Agent Protocol** | Official `a2a-sdk` + FastAPI + Uvicorn (separate OS process) |

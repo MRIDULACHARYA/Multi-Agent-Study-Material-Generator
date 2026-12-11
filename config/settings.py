@@ -50,7 +50,7 @@ class Settings(BaseSettings):
 
     # Gemini API
     gemini_api_key: str = Field(default_factory=lambda: resolve_secret("GEMINI_API_KEY", ""))
-    gemini_model: str = Field(default="gemini-2.5-flash")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite")
     gemini_embedding_model: str = Field(default="models/gemini-embedding-001")
 
     # RAG settings

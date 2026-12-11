@@ -269,7 +269,7 @@ def verify_heuristic(request: A2AVerificationRequest) -> A2AVerificationResponse
 
 
 def verify_with_gemini(request: A2AVerificationRequest) -> A2AVerificationResponse:
-    """Use Gemini 2.5 Flash as an independent fact-checking specialist over RAG passages."""
+    """Use Gemini 3.5 Flash-Lite as an independent fact-checking specialist over RAG passages."""
     from src.llm.gemini_factory import get_gemini_llm
 
     llm = get_gemini_llm(temperature=0.0)

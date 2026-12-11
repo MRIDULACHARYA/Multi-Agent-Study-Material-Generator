@@ -149,12 +149,16 @@ def test_gemini_factory_and_settings_validation(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(ValueError, match="GEMINI_API_KEY is missing"):
         empty_settings.require_gemini_key()
 
+    default_settings = Settings(gemini_api_key="test-dummy-key-for-init")
+    assert default_settings.gemini_model == "gemini-3.5-flash-lite"
+    assert default_settings.gemini_embedding_model == "models/gemini-embedding-001"
+
     monkeypatch.setenv("GEMINI_API_KEY", "test-dummy-key-for-init")
     llm = get_gemini_llm(api_key="test-dummy-key-for-init")
     embeddings = get_gemini_embeddings(api_key="test-dummy-key-for-init")
-    assert llm.model == "gemini-2.5-flash"
+    assert llm.model == "gemini-3.5-flash-lite"
     assert embeddings.model == "models/gemini-embedding-001"
-    assert get_crewai_gemini_model_id("gemini-2.5-flash") == "gemini/gemini-2.5-flash"
+    assert get_crewai_gemini_model_id() == "gemini/gemini-3.5-flash-lite"
 
 
 def test_live_gemini_embeddings_if_configured(sample_pdfs: list[Path]) -> None:

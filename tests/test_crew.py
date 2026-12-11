@@ -39,7 +39,7 @@ from tests.test_rag import DeterministicKeywordEmbeddings
 class DeterministicMockCrewLLM(BaseLLM):
     """Mock CrewAI BaseLLM that returns deterministic JSON responses per task stage."""
 
-    model: str = "mock-gemini-2.5-flash"
+    model: str = "mock-gemini-3.5-flash-lite"
     responses: list[str] = Field(default_factory=list)
     call_log: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -335,11 +335,15 @@ def sample_retriever() -> StudyMaterialRetriever:
 
 
 def test_three_distinct_agents_and_gemini_llm_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
     monkeypatch.setenv("GEMINI_API_KEY", "dummy-test-key")
     get_settings.cache_clear()
     try:
         llm = build_crew_gemini_llm(api_key="dummy-test-key")
-        assert llm.model == "gemini-2.5-flash"
+        assert isinstance(llm, GeminiCompletion)
+        assert llm.provider == "gemini"
+        assert llm.model == "gemini-3.5-flash-lite"
     finally:
         get_settings.cache_clear()
 
@@ -351,6 +355,9 @@ def test_three_distinct_agents_and_gemini_llm_wiring(monkeypatch: pytest.MonkeyP
     assert roles == ["Content Analyst", "Quiz Creator", "Accuracy Reviewer"]
     assert len(set(roles)) == 3
     assert len({analyst.goal, creator.goal, reviewer.goal}) == 3
+    assert analyst.llm.model == "gemini-3.5-flash-lite"
+    assert creator.llm.model == "gemini-3.5-flash-lite"
+    assert reviewer.llm.model == "gemini-3.5-flash-lite"
     assert not analyst.allow_delegation
     assert not creator.allow_delegation
     assert not reviewer.allow_delegation
@@ -358,7 +365,7 @@ def test_three_distinct_agents_and_gemini_llm_wiring(monkeypatch: pytest.MonkeyP
 
 def test_crew_pipeline_with_rag_and_mocked_llm(sample_retriever: StudyMaterialRetriever) -> None:
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-2.5-flash",
+        model="mock-gemini-3.5-flash-lite",
         responses=[
             _build_mock_notes_json(),
             _build_initial_quiz_with_unsupported_item_json(),
@@ -398,7 +405,7 @@ def test_crew_pipeline_with_rag_and_mocked_llm(sample_retriever: StudyMaterialRe
 
 def test_crew_revision_replaces_unsupported_question(sample_retriever: StudyMaterialRetriever) -> None:
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-2.5-flash",
+        model="mock-gemini-3.5-flash-lite",
         responses=[
             _build_mock_notes_json(),
             _build_initial_quiz_with_unsupported_item_json(),
@@ -441,7 +448,7 @@ def test_async_crew_execution_and_revision(
 
     async def _run_async_flow() -> None:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-2.5-flash",
+            model="mock-gemini-3.5-flash-lite",
             responses=[
                 _build_mock_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
@@ -483,7 +490,7 @@ def test_sync_crew_inside_running_event_loop_colab_compat(
 
     async def _inside_running_loop() -> CrewGenerationResult:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-2.5-flash",
+            model="mock-gemini-3.5-flash-lite",
             responses=[
                 _build_mock_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
@@ -499,7 +506,7 @@ def test_sync_crew_inside_running_event_loop_colab_compat(
 
 
 def test_live_crewai_with_gemini_if_configured() -> None:
-    """Optional live Gemini 2.5 Flash CrewAI smoke test when RUN_LIVE_GEMINI_TESTS=1 and a real key are set."""
+    """Optional live Gemini 3.5 Flash-Lite CrewAI smoke test when RUN_LIVE_GEMINI_TESTS=1 and a real key are set."""
     if os.getenv("RUN_LIVE_GEMINI_TESTS") != "1":
         pytest.skip("Set RUN_LIVE_GEMINI_TESTS=1 with a valid GEMINI_API_KEY to run live API tests.")
     get_settings.cache_clear()

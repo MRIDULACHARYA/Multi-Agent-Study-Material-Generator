@@ -49,7 +49,7 @@ def main() -> None:
         vector_store = build_faiss_index(chunks, embeddings=DeterministicKeywordEmbeddings())
         retriever = StudyMaterialRetriever(vector_store, default_top_k=args.top_k)
         llm = DeterministicMockCrewLLM(
-            model="mock-gemini-2.5-flash",
+            model="mock-gemini-3.5-flash-lite",
             responses=[
                 _build_mock_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
