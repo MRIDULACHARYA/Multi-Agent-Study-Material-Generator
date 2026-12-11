@@ -1,0 +1,213 @@
+{
+  "name": "Multi-Agent Study Material & Quiz Delivery",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "study-material",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111101",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "study-material-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst payload = input.body && typeof input.body === 'object' ? input.body : input;\n\nconst errors = [];\nif (!payload.run_id || String(payload.run_id).trim() === '') errors.push('Missing run_id');\nif (payload.status !== 'APPROVED') errors.push(`Expected status=APPROVED, got ${payload.status}`);\nif (!payload.recipient || !String(payload.recipient).includes('@')) errors.push('Invalid or missing recipient email');\nif (!payload.study_notes || typeof payload.study_notes !== 'object') errors.push('Missing study_notes');\nif (!payload.quiz || typeof payload.quiz !== 'object') errors.push('Missing quiz');\n\nif (errors.length > 0) {\n  return [{ json: { valid: false, errors, payload } }];\n}\n\nreturn [{ json: { valid: true, errors: [], payload } }];"
+      },
+      "id": "11111111-1111-4111-8111-111111111102",
+      "name": "Validate Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111103",
+      "name": "Is Payload Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.payload;\nconst runId = p.run_id;\nconst topic = p.topic || 'Course Study Package';\nconst notes = p.study_notes || {};\nconst quiz = p.quiz || {};\nconst mcqs = Array.isArray(quiz.mcqs) ? quiz.mcqs : [];\nconst descs = Array.isArray(quiz.descriptive_questions) ? quiz.descriptive_questions : [];\nconst sections = Array.isArray(notes.sections) ? notes.sections : [];\nconst citations = Array.isArray(p.citations) ? p.citations : [];\n\nconst subject = `[Study Material & Quiz] ${topic} [Run-ID: ${runId}]`;\n\nlet textLines = [\n  `Run ID: ${runId}`,\n  `Topic: ${topic}`,\n  `Teacher Approval: ${p.status} by ${p.teacher_name || 'Instructor'}`,\n  `Teacher Feedback: ${p.teacher_feedback || 'None'}`,\n  '',\n  '=== STUDY NOTES ===',\n  notes.overview || '',\n  ''\n];\n\nfor (const sec of sections) {\n  textLines.push(`## ${sec.heading || sec.section_id}`);\n  textLines.push(sec.explanation || '');\n  if (Array.isArray(sec.key_points)) {\n    for (const kp of sec.key_points) textLines.push(`  - ${kp}`);\n  }\n  if (Array.isArray(sec.citations) && sec.citations.length) {\n    textLines.push(`  Citations: ${sec.citations.join(', ')}`);\n  }\n  textLines.push('');\n}\n\ntextLines.push('=== MULTIPLE CHOICE QUESTIONS ===');\nfor (const m of mcqs) {\n  textLines.push(`${m.question_id}: ${m.question}`);\n  (m.options || []).forEach((opt, i) => textLines.push(`  ${String.fromCharCode(65 + i)}. ${opt}`));\n  textLines.push(`  Answer: ${m.correct_answer}`);\n  textLines.push(`  Explanation: ${m.explanation} (${m.citation || ''})`);\n  textLines.push('');\n}\n\ntextLines.push('=== DESCRIPTIVE QUESTIONS ===');\nfor (const d of descs) {\n  textLines.push(`${d.question_id}: ${d.question}`);\n  textLines.push(`  Model Answer: ${d.model_answer} (${d.citation || ''})`);\n  textLines.push('');\n}\n\ntextLines.push(`Sources Cited: ${citations.join(', ')}`);\n\nconst htmlBody = `<h2>${topic}</h2>\n<p><strong>Run ID:</strong> ${runId}<br/>\n<strong>Approved By:</strong> ${p.teacher_name || 'Instructor'}<br/>\n<strong>Feedback:</strong> ${p.teacher_feedback || 'None'}</p>\n<pre style=\"font-family: Arial, sans-serif; white-space: pre-wrap;\">${textLines.join('\\n')}</pre>`;\n\nreturn [{\n  json: {\n    run_id: runId,\n    topic,\n    recipient: p.recipient,\n    subject,\n    text_body: textLines.join('\\n'),\n    html_body: htmlBody,\n    approval_status: p.status,\n    teacher_name: p.teacher_name || 'Instructor',\n    mcq_count: mcqs.length,\n    descriptive_count: descs.length,\n    logged_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "11111111-1111-4111-8111-111111111104",
+      "name": "Format Approved Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst staticData = $getWorkflowStaticData('global');\nif (!Array.isArray(staticData.executionLogs)) {\n  staticData.executionLogs = [];\n}\n\nconst logEntry = {\n  run_id: item.run_id,\n  timestamp: item.logged_at,\n  topic: item.topic,\n  approval_status: item.approval_status,\n  recipient: item.recipient,\n  mcq_count: item.mcq_count,\n  descriptive_count: item.descriptive_count,\n  n8n_stage: 'RECORDED_BEFORE_EMAIL'\n};\n\nstaticData.executionLogs.push(logEntry);\nif (staticData.executionLogs.length > 200) {\n  staticData.executionLogs = staticData.executionLogs.slice(-200);\n}\n\nreturn [{ json: { ...item, execution_log: logEntry } }];"
+      },
+      "id": "11111111-1111-4111-8111-111111111105",
+      "name": "Record Execution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 220]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_USER || 'noreply@example.com' }}",
+        "toEmail": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.text_body }}",
+        "html": "={{ $json.html_body }}",
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111106",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1340, 220],
+      "credentials": {
+        "smtp": {
+          "id": "CONFIGURE_SMTP_CREDENTIAL_IN_N8N",
+          "name": "Gmail SMTP Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"status\": \"EMAIL_SENT\", \"run_id\": $('Record Execution').item.json.run_id, \"recipient\": $('Record Execution').item.json.recipient, \"subject\": $('Record Execution').item.json.subject, \"logged_at\": $('Record Execution').item.json.logged_at } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111107",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"status\": \"REJECTED_BY_N8N\", \"errors\": $json.errors } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111108",
+      "name": "Reject Unapproved Payload",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [900, 420]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Payload Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Payload Approved?": {
+      "main": [
+        [
+          {
+            "node": "Format Approved Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Unapproved Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Approved Output": {
+      "main": [
+        [
+          {
+            "node": "Record Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Execution": {
+      "main": [
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "11111111-1111-4111-8111-111111111199",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

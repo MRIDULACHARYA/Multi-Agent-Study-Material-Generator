@@ -1,0 +1,26 @@
+# Secrets & environment
+.env
+.env.local
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Runtime artifacts & vector stores
+data/faiss_index/
+data/uploads/
+data/outputs/
+.crewai_cache/
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
