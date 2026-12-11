@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import re
-from typing import Any, Optional, TypeVar
+from typing import Any, Coroutine, Optional, TypeVar
 
 from crewai import Crew, Process, Task
 from pydantic import BaseModel
@@ -30,6 +31,18 @@ from src.crew.tasks import (
 from src.rag.retriever import RetrievedPassage, StudyMaterialRetriever
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
+ResultT = TypeVar("ResultT")
+
+
+def _run_coro_sync(coro: Coroutine[Any, Any, ResultT]) -> ResultT:
+    """Run an async coroutine from synchronous code, safely handling running event loops (e.g. Colab)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 
 def _strip_json_fences(raw_text: str) -> str:
@@ -85,14 +98,13 @@ class StudyCrewRunner:
             return self.llm
         return build_crew_gemini_llm()
 
-    def run_from_passages(
+    def _build_generation_crew(
         self,
         topic: str,
         passages: list[RetrievedPassage],
         num_mcqs: int = 4,
         num_descriptive: int = 2,
-    ) -> CrewGenerationResult:
-        """Execute the 3-agent CrewAI pipeline over pre-retrieved RAG passages."""
+    ) -> tuple[str, str, Crew, Task, Task, Task]:
         clean_topic = topic.strip()
         if not clean_topic:
             raise ValueError("Topic must not be empty.")
@@ -133,51 +145,16 @@ class StudyCrewRunner:
             process=Process.sequential,
             verbose=self.verbose,
         )
-        crew.kickoff()
+        return clean_topic, formatted_context, crew, notes_task, quiz_task, review_task
 
-        study_notes = _extract_task_model(notes_task, StudyNotesOutput)
-        quiz = _extract_task_model(quiz_task, QuizOutput)
-        review = _extract_task_model(review_task, AccuracyReviewOutput)
-
-        return CrewGenerationResult(
-            topic=clean_topic,
-            retrieved_passages=[p.model_dump() for p in passages],
-            formatted_context=formatted_context,
-            study_notes=study_notes,
-            quiz=quiz,
-            review=review,
-        )
-
-    def run(
-        self,
-        topic: str,
-        top_k: Optional[int] = None,
-        num_mcqs: int = 4,
-        num_descriptive: int = 2,
-    ) -> CrewGenerationResult:
-        """Retrieve relevant passages via FAISS RAG and execute the 3-agent CrewAI pipeline."""
-        if self.retriever is None:
-            raise ValueError(
-                "StudyMaterialRetriever is required to call run(). "
-                "Provide retriever=... or call run_from_passages()."
-            )
-        passages = self.retriever.retrieve(topic, top_k=top_k)
-        return self.run_from_passages(
-            topic=topic,
-            passages=passages,
-            num_mcqs=num_mcqs,
-            num_descriptive=num_descriptive,
-        )
-
-    def revise_flagged_questions(
+    def _build_revision_crew(
         self,
         topic: str,
         passages: list[RetrievedPassage],
         study_notes: StudyNotesOutput,
         current_quiz: QuizOutput,
         review: AccuracyReviewOutput,
-    ) -> tuple[QuizOutput, AccuracyReviewOutput]:
-        """Regenerate flagged/unsupported quiz questions and re-run the Accuracy Reviewer."""
+    ) -> tuple[Crew, Task, Task]:
         if not passages:
             raise ValueError("Passages are required for revision.")
 
@@ -219,8 +196,135 @@ class StudyCrewRunner:
             process=Process.sequential,
             verbose=self.verbose,
         )
-        crew.kickoff()
+        return crew, revision_task, re_review_task
+
+    async def run_from_passages_async(
+        self,
+        topic: str,
+        passages: list[RetrievedPassage],
+        num_mcqs: int = 4,
+        num_descriptive: int = 2,
+    ) -> CrewGenerationResult:
+        """Asynchronously execute the 3-agent CrewAI pipeline via crew.kickoff_async()."""
+        clean_topic, formatted_context, crew, notes_task, quiz_task, review_task = (
+            self._build_generation_crew(
+                topic=topic,
+                passages=passages,
+                num_mcqs=num_mcqs,
+                num_descriptive=num_descriptive,
+            )
+        )
+        await crew.kickoff_async()
+
+        study_notes = _extract_task_model(notes_task, StudyNotesOutput)
+        quiz = _extract_task_model(quiz_task, QuizOutput)
+        review = _extract_task_model(review_task, AccuracyReviewOutput)
+
+        return CrewGenerationResult(
+            topic=clean_topic,
+            retrieved_passages=[p.model_dump() for p in passages],
+            formatted_context=formatted_context,
+            study_notes=study_notes,
+            quiz=quiz,
+            review=review,
+        )
+
+    def run_from_passages(
+        self,
+        topic: str,
+        passages: list[RetrievedPassage],
+        num_mcqs: int = 4,
+        num_descriptive: int = 2,
+    ) -> CrewGenerationResult:
+        """Synchronous wrapper executing the 3-agent CrewAI pipeline safely across event loops."""
+        return _run_coro_sync(
+            self.run_from_passages_async(
+                topic=topic,
+                passages=passages,
+                num_mcqs=num_mcqs,
+                num_descriptive=num_descriptive,
+            )
+        )
+
+    async def run_async(
+        self,
+        topic: str,
+        top_k: Optional[int] = None,
+        num_mcqs: int = 4,
+        num_descriptive: int = 2,
+    ) -> CrewGenerationResult:
+        """Asynchronously retrieve RAG passages and execute the 3-agent CrewAI pipeline."""
+        if self.retriever is None:
+            raise ValueError(
+                "StudyMaterialRetriever is required to call run_async(). "
+                "Provide retriever=... or call run_from_passages_async()."
+            )
+        passages = await asyncio.to_thread(self.retriever.retrieve, topic, top_k=top_k)
+        return await self.run_from_passages_async(
+            topic=topic,
+            passages=passages,
+            num_mcqs=num_mcqs,
+            num_descriptive=num_descriptive,
+        )
+
+    def run(
+        self,
+        topic: str,
+        top_k: Optional[int] = None,
+        num_mcqs: int = 4,
+        num_descriptive: int = 2,
+    ) -> CrewGenerationResult:
+        """Retrieve relevant passages via FAISS RAG and execute the 3-agent CrewAI pipeline."""
+        if self.retriever is None:
+            raise ValueError(
+                "StudyMaterialRetriever is required to call run(). "
+                "Provide retriever=... or call run_from_passages()."
+            )
+        passages = self.retriever.retrieve(topic, top_k=top_k)
+        return self.run_from_passages(
+            topic=topic,
+            passages=passages,
+            num_mcqs=num_mcqs,
+            num_descriptive=num_descriptive,
+        )
+
+    async def revise_flagged_questions_async(
+        self,
+        topic: str,
+        passages: list[RetrievedPassage],
+        study_notes: StudyNotesOutput,
+        current_quiz: QuizOutput,
+        review: AccuracyReviewOutput,
+    ) -> tuple[QuizOutput, AccuracyReviewOutput]:
+        """Asynchronously regenerate flagged questions via crew.kickoff_async()."""
+        crew, revision_task, re_review_task = self._build_revision_crew(
+            topic=topic,
+            passages=passages,
+            study_notes=study_notes,
+            current_quiz=current_quiz,
+            review=review,
+        )
+        await crew.kickoff_async()
 
         revised_quiz = _extract_task_model(revision_task, QuizOutput)
         updated_review = _extract_task_model(re_review_task, AccuracyReviewOutput)
         return revised_quiz, updated_review
+
+    def revise_flagged_questions(
+        self,
+        topic: str,
+        passages: list[RetrievedPassage],
+        study_notes: StudyNotesOutput,
+        current_quiz: QuizOutput,
+        review: AccuracyReviewOutput,
+    ) -> tuple[QuizOutput, AccuracyReviewOutput]:
+        """Synchronous wrapper regenerating flagged questions safely across event loops."""
+        return _run_coro_sync(
+            self.revise_flagged_questions_async(
+                topic=topic,
+                passages=passages,
+                study_notes=study_notes,
+                current_quiz=current_quiz,
+                review=review,
+            )
+        )

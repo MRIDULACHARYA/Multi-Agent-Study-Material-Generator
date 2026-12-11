@@ -75,6 +75,26 @@ class DeterministicMockCrewLLM(BaseLLM):
             return response_model.model_validate_json(payload)
         return payload
 
+    async def acall(
+        self,
+        messages: str | list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        callbacks: list[Any] | None = None,
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any = None,
+        from_agent: Any = None,
+        response_model: type[BaseModel] | None = None,
+    ) -> str | Any:
+        return self.call(
+            messages=messages,
+            tools=tools,
+            callbacks=callbacks,
+            available_functions=available_functions,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
+        )
+
 
 def _build_mock_notes_json() -> str:
     return json.dumps(
@@ -403,6 +423,68 @@ def test_crew_revision_replaces_unsupported_question(sample_retriever: StudyMate
     assert "Round Robin" in revised_quiz.mcqs[1].question
     assert updated_review.overall_verdict == "APPROVED"
     assert updated_review.unsupported_or_flagged_ids == []
+
+
+def test_async_crew_execution_and_revision(sample_retriever: StudyMaterialRetriever) -> None:
+    """Verify native async CrewAI execution (await crew.kickoff_async()) and async revision."""
+    import asyncio
+
+    async def _run_async_flow() -> None:
+        mock_llm = DeterministicMockCrewLLM(
+            model="mock-gemini-2.5-flash",
+            responses=[
+                _build_mock_notes_json(),
+                _build_initial_quiz_with_unsupported_item_json(),
+                _build_flagged_review_json(),
+                _build_mock_notes_json(),
+                _build_revised_quiz_json(),
+                _build_approved_review_json(),
+            ],
+        )
+        runner = StudyCrewRunner(retriever=sample_retriever, llm=mock_llm, verbose=False)
+        initial = await runner.run_async(
+            topic="Deadlocks and CPU Scheduling",
+            top_k=4,
+            num_mcqs=2,
+            num_descriptive=1,
+        )
+        assert initial.review.overall_verdict == "NEEDS_REVISION"
+
+        passages = sample_retriever.retrieve("Deadlocks and CPU Scheduling", top_k=4)
+        revised_quiz, updated_review = await runner.revise_flagged_questions_async(
+            topic="Deadlocks and CPU Scheduling",
+            passages=passages,
+            study_notes=initial.study_notes,
+            current_quiz=initial.quiz,
+            review=initial.review,
+        )
+        assert revised_quiz.mcqs[1].page == 2
+        assert updated_review.overall_verdict == "APPROVED"
+
+    asyncio.run(_run_async_flow())
+
+
+def test_sync_crew_inside_running_event_loop_colab_compat(
+    sample_retriever: StudyMaterialRetriever,
+) -> None:
+    """Simulate Google Colab's active event loop and verify sync runner calls do not crash."""
+    import asyncio
+
+    async def _inside_running_loop() -> CrewGenerationResult:
+        mock_llm = DeterministicMockCrewLLM(
+            model="mock-gemini-2.5-flash",
+            responses=[
+                _build_mock_notes_json(),
+                _build_initial_quiz_with_unsupported_item_json(),
+                _build_flagged_review_json(),
+            ],
+        )
+        runner = StudyCrewRunner(retriever=sample_retriever, llm=mock_llm, verbose=False)
+        return runner.run(topic="Deadlocks and CPU Scheduling", top_k=4, num_mcqs=2, num_descriptive=1)
+
+    result = asyncio.run(_inside_running_loop())
+    assert isinstance(result, CrewGenerationResult)
+    assert result.quiz.mcqs[0].question_id == "MCQ-1"
 
 
 def test_live_crewai_with_gemini_if_configured() -> None:

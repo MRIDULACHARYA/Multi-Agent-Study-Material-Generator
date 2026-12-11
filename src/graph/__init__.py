@@ -1,6 +1,10 @@
 """LangGraph workflow orchestration, conflict resolution, and HITL exports."""
 
-from src.graph.nodes import build_workflow_nodes, detect_and_evaluate_conflicts
+from src.graph.nodes import (
+    build_async_workflow_nodes,
+    build_workflow_nodes,
+    detect_and_evaluate_conflicts,
+)
 from src.graph.state import (
     ApprovalStatus,
     ConflictItem,
@@ -22,6 +26,7 @@ __all__ = [
     "TeacherAction",
     "TeacherReviewDecision",
     "WorkflowStepResult",
+    "build_async_workflow_nodes",
     "build_study_workflow",
     "build_workflow_nodes",
     "detect_and_evaluate_conflicts",

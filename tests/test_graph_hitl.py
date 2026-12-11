@@ -477,3 +477,94 @@ def test_teacher_requests_revision_then_approves_same_thread(
     assert step3.status == "COMPLETED"
     assert step3.state["final_output"]["status"] == "APPROVED"
     assert step3.state["final_output"]["teacher_name"] == "Dr. Kapoor"
+
+
+def test_async_langgraph_workflow_with_conflict_and_hitl_resume(
+    sample_retriever: StudyMaterialRetriever,
+    live_a2a_url: str,
+) -> None:
+    """Verify LangGraph async execution (start_async/resume_async) awaiting CrewAI kickoff_async."""
+    import asyncio
+
+    async def _run_colab_async_workflow() -> None:
+        mock_llm = DeterministicMockCrewLLM(
+            model="mock-gemini-2.5-flash",
+            responses=[
+                _grounded_notes_json(),
+                _build_initial_quiz_with_unsupported_item_json(),
+                _lenient_crew_review_approving_unsupported_mcq2(),
+                _grounded_notes_json(),
+                _build_revised_quiz_json(),
+                _build_approved_review_json(),
+            ],
+        )
+        crew_runner = StudyCrewRunner(retriever=sample_retriever, llm=mock_llm, verbose=False)
+        a2a_client = A2ASpecialistClient(base_url=live_a2a_url, timeout_seconds=15.0)
+        orchestrator = StudyWorkflowOrchestrator(
+            retriever=sample_retriever,
+            crew_runner=crew_runner,
+            a2a_client=a2a_client,
+            a2a_verification_mode="heuristic",
+        )
+
+        step1 = await orchestrator.start_async(
+            topic="Four Coffman conditions for deadlock Mutual Exclusion Circular Wait Round Robin",
+            thread_id="thread-async-colab-1",
+            top_k=8,
+            max_revisions=2,
+        )
+        assert step1.status == "AWAITING_TEACHER_REVIEW"
+        assert step1.state["revision_attempts"] == 1
+        assert step1.review_package is not None
+        assert step1.review_package["a2a_verdict"]["overall_status"] == "APPROVED"
+
+        step2 = await orchestrator.resume_async(
+            "thread-async-colab-1",
+            TeacherReviewDecision(action="approve", teacher_name="Colab Prof", feedback="Async OK"),
+        )
+        assert step2.status == "COMPLETED"
+        assert step2.state["final_output"]["status"] == "APPROVED"
+        assert step2.state["final_output"]["teacher_name"] == "Colab Prof"
+
+    asyncio.run(_run_colab_async_workflow())
+
+
+def test_sync_orchestrator_inside_running_event_loop_colab_compat(
+    sample_retriever: StudyMaterialRetriever,
+    live_a2a_url: str,
+) -> None:
+    """Verify even synchronous orchestrator.start()/resume() succeed inside an active event loop."""
+    import asyncio
+
+    async def _run_sync_calls_inside_loop() -> tuple[str, str]:
+        mock_llm = DeterministicMockCrewLLM(
+            model="mock-gemini-2.5-flash",
+            responses=[
+                _grounded_notes_json(),
+                _grounded_quiz_json(),
+                _build_approved_review_json(),
+            ],
+        )
+        crew_runner = StudyCrewRunner(retriever=sample_retriever, llm=mock_llm, verbose=False)
+        a2a_client = A2ASpecialistClient(base_url=live_a2a_url, timeout_seconds=15.0)
+        orchestrator = StudyWorkflowOrchestrator(
+            retriever=sample_retriever,
+            crew_runner=crew_runner,
+            a2a_client=a2a_client,
+            a2a_verification_mode="heuristic",
+        )
+
+        paused = orchestrator.start(
+            topic="Four Coffman conditions for deadlock Mutual Exclusion Circular Wait Round Robin",
+            thread_id="thread-sync-in-loop-1",
+            top_k=8,
+        )
+        resumed = orchestrator.resume(
+            "thread-sync-in-loop-1",
+            TeacherReviewDecision(action="approve", teacher_name="Colab Sync", feedback="Safe"),
+        )
+        return paused.status, resumed.state["final_output"]["status"]
+
+    paused_status, final_status = asyncio.run(_run_sync_calls_inside_loop())
+    assert paused_status == "AWAITING_TEACHER_REVIEW"
+    assert final_status == "APPROVED"

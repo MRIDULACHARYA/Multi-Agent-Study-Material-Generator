@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Coroutine, Optional, TypeVar
 import uuid
 
+from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
@@ -12,9 +15,22 @@ from pydantic import BaseModel, Field
 
 from src.a2a_specialist.client import A2ASpecialistClient
 from src.crew.crew_runner import StudyCrewRunner
-from src.graph.nodes import build_workflow_nodes
+from src.graph.nodes import build_async_workflow_nodes, build_workflow_nodes
 from src.graph.state import StudyWorkflowState, TeacherReviewDecision
 from src.rag.retriever import StudyMaterialRetriever
+
+ResultT = TypeVar("ResultT")
+
+
+def _run_coro_sync(coro: Coroutine[Any, Any, ResultT]) -> ResultT:
+    """Run an async workflow coroutine from synchronous callers, safely handling running loops."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 
 def _route_after_conflict_resolution(state: StudyWorkflowState) -> str:
@@ -36,8 +52,14 @@ def build_study_workflow(
     checkpointer: Optional[Any] = None,
     a2a_verification_mode: str = "auto",
 ) -> Any:
-    """Build and compile the 7-node LangGraph StateGraph with checkpointing."""
-    nodes = build_workflow_nodes(
+    """Build and compile the 7-node LangGraph StateGraph supporting both sync invoke and async ainvoke."""
+    sync_nodes = build_workflow_nodes(
+        retriever=retriever,
+        crew_runner=crew_runner,
+        a2a_client=a2a_client,
+        a2a_verification_mode=a2a_verification_mode,
+    )
+    async_nodes = build_async_workflow_nodes(
         retriever=retriever,
         crew_runner=crew_runner,
         a2a_client=a2a_client,
@@ -45,8 +67,8 @@ def build_study_workflow(
     )
 
     graph = StateGraph(StudyWorkflowState)
-    for name, fn in nodes.items():
-        graph.add_node(name, fn)
+    for name in sync_nodes:
+        graph.add_node(name, RunnableLambda(sync_nodes[name], afunc=async_nodes[name]))
 
     graph.add_edge(START, "retrieve_context")
     graph.add_edge("retrieve_context", "crew_generate")
@@ -125,7 +147,7 @@ class StudyWorkflowOrchestrator:
             state={k: v for k, v in raw_result.items() if k != "__interrupt__"},
         )
 
-    def start(
+    async def start_async(
         self,
         topic: str,
         uploaded_documents: Optional[list[str]] = None,
@@ -135,7 +157,7 @@ class StudyWorkflowOrchestrator:
         num_descriptive: int = 2,
         max_revisions: int = 2,
     ) -> WorkflowStepResult:
-        """Start a new workflow execution and pause at the teacher HITL review gate."""
+        """Asynchronously start a workflow run (awaiting CrewAI kickoff_async) until HITL gate."""
         tid = thread_id or f"thread-{uuid.uuid4().hex[:10]}"
         config = {"configurable": {"thread_id": tid}}
         initial_state: StudyWorkflowState = {
@@ -148,23 +170,54 @@ class StudyWorkflowOrchestrator:
             "revision_attempts": 0,
             "node_trace": [],
         }
-        result = self.graph.invoke(initial_state, config=config)
+        result = await self.graph.ainvoke(initial_state, config=config)
         return self._to_step_result(tid, result)
 
-    def resume(
+    def start(
+        self,
+        topic: str,
+        uploaded_documents: Optional[list[str]] = None,
+        thread_id: Optional[str] = None,
+        top_k: int = 5,
+        num_mcqs: int = 4,
+        num_descriptive: int = 2,
+        max_revisions: int = 2,
+    ) -> WorkflowStepResult:
+        """Start a workflow execution and pause at HITL (safe inside running event loops)."""
+        return _run_coro_sync(
+            self.start_async(
+                topic=topic,
+                uploaded_documents=uploaded_documents,
+                thread_id=thread_id,
+                top_k=top_k,
+                num_mcqs=num_mcqs,
+                num_descriptive=num_descriptive,
+                max_revisions=max_revisions,
+            )
+        )
+
+    async def resume_async(
         self,
         thread_id: str,
         decision: TeacherReviewDecision | dict[str, Any],
     ) -> WorkflowStepResult:
-        """Resume a paused workflow with a real teacher decision using the same thread_id."""
+        """Asynchronously resume a paused workflow with a teacher decision on the same thread_id."""
         validated = (
             decision
             if isinstance(decision, TeacherReviewDecision)
             else TeacherReviewDecision.model_validate(decision)
         )
         config = {"configurable": {"thread_id": thread_id}}
-        result = self.graph.invoke(Command(resume=validated.model_dump()), config=config)
+        result = await self.graph.ainvoke(Command(resume=validated.model_dump()), config=config)
         return self._to_step_result(thread_id, result)
+
+    def resume(
+        self,
+        thread_id: str,
+        decision: TeacherReviewDecision | dict[str, Any],
+    ) -> WorkflowStepResult:
+        """Resume a paused workflow with a real teacher decision (safe inside running event loops)."""
+        return _run_coro_sync(self.resume_async(thread_id=thread_id, decision=decision))
 
     def get_state(self, thread_id: str) -> Any:
         """Inspect the checkpointed LangGraph StateSnapshot for a thread."""
