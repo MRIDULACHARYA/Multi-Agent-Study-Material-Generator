@@ -49,6 +49,29 @@ class DeterministicMockCrewLLM(BaseLLM):
     def supports_stop_words(self) -> bool:
         return False
 
+    def _record_and_return(
+        self,
+        mode: str,
+        from_agent: Any,
+        response_model: type[BaseModel] | None,
+    ) -> str | Any:
+        idx = len(self.call_log)
+        role = getattr(from_agent, "role", "unknown")
+        self.call_log.append(
+            {
+                "call_index": idx,
+                "agent_role": role,
+                "has_response_model": response_model is not None,
+                "mode": mode,
+            }
+        )
+        if idx >= len(self.responses):
+            raise IndexError(f"No mock response configured for call index {idx} (role={role}).")
+        payload = self.responses[idx]
+        if response_model is not None:
+            return response_model.model_validate_json(payload)
+        return payload
+
     def call(
         self,
         messages: str | list[dict[str, Any]],
@@ -59,21 +82,7 @@ class DeterministicMockCrewLLM(BaseLLM):
         from_agent: Any = None,
         response_model: type[BaseModel] | None = None,
     ) -> str | Any:
-        idx = len(self.call_log)
-        role = getattr(from_agent, "role", "unknown")
-        self.call_log.append(
-            {
-                "call_index": idx,
-                "agent_role": role,
-                "has_response_model": response_model is not None,
-            }
-        )
-        if idx >= len(self.responses):
-            raise IndexError(f"No mock response configured for call index {idx} (role={role}).")
-        payload = self.responses[idx]
-        if response_model is not None:
-            return response_model.model_validate_json(payload)
-        return payload
+        return self._record_and_return("sync", from_agent, response_model)
 
     async def acall(
         self,
@@ -85,15 +94,7 @@ class DeterministicMockCrewLLM(BaseLLM):
         from_agent: Any = None,
         response_model: type[BaseModel] | None = None,
     ) -> str | Any:
-        return self.call(
-            messages=messages,
-            tools=tools,
-            callbacks=callbacks,
-            available_functions=available_functions,
-            from_task=from_task,
-            from_agent=from_agent,
-            response_model=response_model,
-        )
+        return self._record_and_return("async", from_agent, response_model)
 
 
 def _build_mock_notes_json() -> str:
@@ -425,9 +426,18 @@ def test_crew_revision_replaces_unsupported_question(sample_retriever: StudyMate
     assert updated_review.unsupported_or_flagged_ids == []
 
 
-def test_async_crew_execution_and_revision(sample_retriever: StudyMaterialRetriever) -> None:
-    """Verify native async CrewAI execution (await crew.kickoff_async()) and async revision."""
+def test_async_crew_execution_and_revision(
+    sample_retriever: StudyMaterialRetriever,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify native async CrewAI execution (await crew.akickoff()) never calls Crew.kickoff()."""
     import asyncio
+    from crewai import Crew
+
+    def _forbid_sync_kickoff(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("Synchronous Crew.kickoff() must not be called in async mode.")
+
+    monkeypatch.setattr(Crew, "kickoff", _forbid_sync_kickoff)
 
     async def _run_async_flow() -> None:
         mock_llm = DeterministicMockCrewLLM(
@@ -460,6 +470,7 @@ def test_async_crew_execution_and_revision(sample_retriever: StudyMaterialRetrie
         )
         assert revised_quiz.mcqs[1].page == 2
         assert updated_review.overall_verdict == "APPROVED"
+        assert len(mock_llm.call_log) == 6
 
     asyncio.run(_run_async_flow())
 

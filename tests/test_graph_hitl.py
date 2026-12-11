@@ -568,3 +568,103 @@ def test_sync_orchestrator_inside_running_event_loop_colab_compat(
     paused_status, final_status = asyncio.run(_run_sync_calls_inside_loop())
     assert paused_status == "AWAITING_TEACHER_REVIEW"
     assert final_status == "APPROVED"
+
+
+def test_regression_ainvoke_dispatches_native_async_nodes_and_never_calls_sync_crew(
+    sample_retriever: StudyMaterialRetriever,
+    live_a2a_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test: build actual workflow, invoke via graph.ainvoke(), and prove zero sync CrewAI calls."""
+    import asyncio
+    from crewai import Crew
+    from langgraph.types import Command
+    from src.graph import build_study_workflow
+
+    def _forbid_sync_kickoff(*args: object, **kwargs: object) -> object:
+        raise AssertionError("Synchronous Crew.kickoff() must never be called inside graph.ainvoke().")
+
+    monkeypatch.setattr(Crew, "kickoff", _forbid_sync_kickoff)
+
+    async def _verify_native_async_dispatch() -> None:
+        mock_llm = DeterministicMockCrewLLM(
+            model="mock-gemini-2.5-flash",
+            responses=[
+                _grounded_notes_json(),
+                _build_initial_quiz_with_unsupported_item_json(),
+                _lenient_crew_review_approving_unsupported_mcq2(),
+                _grounded_notes_json(),
+                _build_revised_quiz_json(),
+                _build_approved_review_json(),
+            ],
+        )
+        crew_runner = StudyCrewRunner(retriever=sample_retriever, llm=mock_llm, verbose=False)
+
+        sync_calls: list[str] = []
+        async_calls: list[str] = []
+
+        orig_sync_gen = crew_runner.run_from_passages
+        orig_async_gen = crew_runner.run_from_passages_async
+        orig_sync_rev = crew_runner.revise_flagged_questions
+        orig_async_rev = crew_runner.revise_flagged_questions_async
+
+        def spy_sync_gen(*args: object, **kwargs: object) -> object:
+            sync_calls.append("run_from_passages")
+            return orig_sync_gen(*args, **kwargs)  # type: ignore[arg-type]
+
+        async def spy_async_gen(*args: object, **kwargs: object) -> object:
+            async_calls.append("run_from_passages_async")
+            return await orig_async_gen(*args, **kwargs)  # type: ignore[arg-type]
+
+        def spy_sync_rev(*args: object, **kwargs: object) -> object:
+            sync_calls.append("revise_flagged_questions")
+            return orig_sync_rev(*args, **kwargs)  # type: ignore[arg-type]
+
+        async def spy_async_rev(*args: object, **kwargs: object) -> object:
+            async_calls.append("revise_flagged_questions_async")
+            return await orig_async_rev(*args, **kwargs)  # type: ignore[arg-type]
+
+        crew_runner.run_from_passages = spy_sync_gen  # type: ignore[method-assign]
+        crew_runner.run_from_passages_async = spy_async_gen  # type: ignore[method-assign]
+        crew_runner.revise_flagged_questions = spy_sync_rev  # type: ignore[method-assign]
+        crew_runner.revise_flagged_questions_async = spy_async_rev  # type: ignore[method-assign]
+
+        a2a_client = A2ASpecialistClient(base_url=live_a2a_url, timeout_seconds=15.0)
+        graph = build_study_workflow(
+            retriever=sample_retriever,
+            crew_runner=crew_runner,
+            a2a_client=a2a_client,
+            a2a_verification_mode="heuristic",
+        )
+        config = {"configurable": {"thread_id": "regression-async-graph-1"}}
+
+        paused = await graph.ainvoke(
+            {
+                "topic": "Four Coffman conditions for deadlock Mutual Exclusion Circular Wait Round Robin",
+                "top_k": 8,
+                "max_revisions": 2,
+                "revision_attempts": 0,
+                "node_trace": [],
+            },
+            config=config,
+        )
+        assert "__interrupt__" in paused
+        assert sync_calls == []
+        assert async_calls == ["run_from_passages_async", "revise_flagged_questions_async"]
+        assert len(mock_llm.call_log) == 6
+
+        resumed = await graph.ainvoke(
+            Command(
+                resume=TeacherReviewDecision(
+                    action="approve",
+                    teacher_name="Regression Reviewer",
+                    feedback="Verified async path",
+                ).model_dump()
+            ),
+            config=config,
+        )
+        assert resumed["final_output"]["status"] == "APPROVED"
+        assert resumed["final_output"]["teacher_name"] == "Regression Reviewer"
+        assert sync_calls == []
+
+    asyncio.run(_verify_native_async_dispatch())

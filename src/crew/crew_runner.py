@@ -214,7 +214,7 @@ class StudyCrewRunner:
                 num_descriptive=num_descriptive,
             )
         )
-        await crew.kickoff_async()
+        await (crew.akickoff() if hasattr(crew, "akickoff") else crew.kickoff_async())
 
         study_notes = _extract_task_model(notes_task, StudyNotesOutput)
         quiz = _extract_task_model(quiz_task, QuizOutput)
@@ -304,7 +304,7 @@ class StudyCrewRunner:
             current_quiz=current_quiz,
             review=review,
         )
-        await crew.kickoff_async()
+        await (crew.akickoff() if hasattr(crew, "akickoff") else crew.kickoff_async())
 
         revised_quiz = _extract_task_model(revision_task, QuizOutput)
         updated_review = _extract_task_model(re_review_task, AccuracyReviewOutput)

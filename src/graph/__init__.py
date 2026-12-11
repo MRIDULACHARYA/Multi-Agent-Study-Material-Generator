@@ -15,7 +15,9 @@ from src.graph.state import (
 from src.graph.workflow import (
     StudyWorkflowOrchestrator,
     WorkflowStepResult,
+    build_async_study_workflow,
     build_study_workflow,
+    build_sync_study_workflow,
 )
 
 __all__ = [
@@ -26,8 +28,10 @@ __all__ = [
     "TeacherAction",
     "TeacherReviewDecision",
     "WorkflowStepResult",
+    "build_async_study_workflow",
     "build_async_workflow_nodes",
     "build_study_workflow",
+    "build_sync_study_workflow",
     "build_workflow_nodes",
     "detect_and_evaluate_conflicts",
 ]

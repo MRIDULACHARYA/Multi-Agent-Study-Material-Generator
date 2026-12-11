@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Coroutine, Optional, TypeVar
+from typing import Any, Coroutine, Literal, Optional, TypeVar
 import uuid
 
-from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
@@ -45,31 +44,7 @@ def _route_after_human_review(state: StudyWorkflowState) -> str:
     return "finalize_output"
 
 
-def build_study_workflow(
-    retriever: StudyMaterialRetriever,
-    crew_runner: StudyCrewRunner,
-    a2a_client: A2ASpecialistClient,
-    checkpointer: Optional[Any] = None,
-    a2a_verification_mode: str = "auto",
-) -> Any:
-    """Build and compile the 7-node LangGraph StateGraph supporting both sync invoke and async ainvoke."""
-    sync_nodes = build_workflow_nodes(
-        retriever=retriever,
-        crew_runner=crew_runner,
-        a2a_client=a2a_client,
-        a2a_verification_mode=a2a_verification_mode,
-    )
-    async_nodes = build_async_workflow_nodes(
-        retriever=retriever,
-        crew_runner=crew_runner,
-        a2a_client=a2a_client,
-        a2a_verification_mode=a2a_verification_mode,
-    )
-
-    graph = StateGraph(StudyWorkflowState)
-    for name in sync_nodes:
-        graph.add_node(name, RunnableLambda(sync_nodes[name], afunc=async_nodes[name]))
-
+def _wire_workflow_edges(graph: StateGraph) -> StateGraph:
     graph.add_edge(START, "retrieve_context")
     graph.add_edge("retrieve_context", "crew_generate")
     graph.add_edge("crew_generate", "a2a_verify")
@@ -94,9 +69,81 @@ def build_study_workflow(
         },
     )
     graph.add_edge("finalize_output", END)
+    return graph
 
+
+def build_async_study_workflow(
+    retriever: StudyMaterialRetriever,
+    crew_runner: StudyCrewRunner,
+    a2a_client: A2ASpecialistClient,
+    checkpointer: Optional[Any] = None,
+    a2a_verification_mode: str = "auto",
+) -> Any:
+    """Build and compile the StateGraph with native async def nodes for graph.ainvoke()."""
+    async_nodes = build_async_workflow_nodes(
+        retriever=retriever,
+        crew_runner=crew_runner,
+        a2a_client=a2a_client,
+        a2a_verification_mode=a2a_verification_mode,
+    )
+
+    graph = StateGraph(StudyWorkflowState)
+    for name, async_fn in async_nodes.items():
+        graph.add_node(name, async_fn)
+
+    _wire_workflow_edges(graph)
     active_checkpointer = checkpointer if checkpointer is not None else MemorySaver()
     return graph.compile(checkpointer=active_checkpointer)
+
+
+def build_sync_study_workflow(
+    retriever: StudyMaterialRetriever,
+    crew_runner: StudyCrewRunner,
+    a2a_client: A2ASpecialistClient,
+    checkpointer: Optional[Any] = None,
+    a2a_verification_mode: str = "auto",
+) -> Any:
+    """Build and compile the StateGraph with synchronous nodes for pure sync graph.invoke()."""
+    sync_nodes = build_workflow_nodes(
+        retriever=retriever,
+        crew_runner=crew_runner,
+        a2a_client=a2a_client,
+        a2a_verification_mode=a2a_verification_mode,
+    )
+
+    graph = StateGraph(StudyWorkflowState)
+    for name, sync_fn in sync_nodes.items():
+        graph.add_node(name, sync_fn)
+
+    _wire_workflow_edges(graph)
+    active_checkpointer = checkpointer if checkpointer is not None else MemorySaver()
+    return graph.compile(checkpointer=active_checkpointer)
+
+
+def build_study_workflow(
+    retriever: StudyMaterialRetriever,
+    crew_runner: StudyCrewRunner,
+    a2a_client: A2ASpecialistClient,
+    checkpointer: Optional[Any] = None,
+    a2a_verification_mode: str = "auto",
+    mode: Literal["async", "sync"] = "async",
+) -> Any:
+    """Build and compile the 7-node LangGraph StateGraph (native async by default)."""
+    if mode == "sync":
+        return build_sync_study_workflow(
+            retriever=retriever,
+            crew_runner=crew_runner,
+            a2a_client=a2a_client,
+            checkpointer=checkpointer,
+            a2a_verification_mode=a2a_verification_mode,
+        )
+    return build_async_study_workflow(
+        retriever=retriever,
+        crew_runner=crew_runner,
+        a2a_client=a2a_client,
+        checkpointer=checkpointer,
+        a2a_verification_mode=a2a_verification_mode,
+    )
 
 
 class WorkflowStepResult(BaseModel):
@@ -120,7 +167,7 @@ class StudyWorkflowOrchestrator:
         a2a_verification_mode: str = "auto",
     ) -> None:
         self.checkpointer = checkpointer if checkpointer is not None else MemorySaver()
-        self.graph = build_study_workflow(
+        self.graph = build_async_study_workflow(
             retriever=retriever,
             crew_runner=crew_runner,
             a2a_client=a2a_client,
@@ -157,7 +204,7 @@ class StudyWorkflowOrchestrator:
         num_descriptive: int = 2,
         max_revisions: int = 2,
     ) -> WorkflowStepResult:
-        """Asynchronously start a workflow run (awaiting CrewAI kickoff_async) until HITL gate."""
+        """Asynchronously start a workflow run (awaiting CrewAI akickoff) until HITL gate."""
         tid = thread_id or f"thread-{uuid.uuid4().hex[:10]}"
         config = {"configurable": {"thread_id": tid}}
         initial_state: StudyWorkflowState = {
