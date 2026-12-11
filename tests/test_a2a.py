@@ -26,7 +26,7 @@ from src.a2a_specialist import (
     A2AVerificationRequest,
 )
 from src.rag import StudyMaterialRetriever, build_faiss_index, load_and_chunk_pdfs
-from tests.test_rag import DeterministicKeywordEmbeddings
+from tests.helpers import DeterministicKeywordEmbeddings
 
 
 def _find_free_port() -> int:

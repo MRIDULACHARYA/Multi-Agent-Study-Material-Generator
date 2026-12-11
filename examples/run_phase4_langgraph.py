@@ -49,14 +49,14 @@ def main() -> None:
         chunks = load_and_chunk_pdfs(sample_paths)
 
         if args.mock:
-            from tests.test_crew import (
+            from tests.helpers import (
+                DeterministicKeywordEmbeddings,
                 DeterministicMockCrewLLM,
                 _build_approved_review_json,
                 _build_initial_quiz_with_unsupported_item_json,
                 _build_revised_quiz_json,
             )
             from tests.test_graph_hitl import _grounded_notes_json, _lenient_crew_review_approving_unsupported_mcq2
-            from tests.test_rag import DeterministicKeywordEmbeddings
 
             store = build_faiss_index(chunks, embeddings=DeterministicKeywordEmbeddings())
             retriever = StudyMaterialRetriever(store, default_top_k=8)

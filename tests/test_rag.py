@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import sys
 from pathlib import Path
 
 import pytest
-from langchain_core.embeddings import Embeddings
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -19,47 +17,7 @@ from data.sample_docs.generate_samples import generate_all_samples
 from src.rag.pdf_processor import extract_pdf_pages, load_and_chunk_pdfs
 from src.rag.retriever import StudyMaterialRetriever
 from src.rag.vector_store import build_faiss_index, load_faiss_index, save_faiss_index
-
-
-class DeterministicKeywordEmbeddings(Embeddings):
-    """Lightweight deterministic embeddings for offline FAISS testing.
-
-    Combines domain-concept projections with character trigram hashing so
-    semantically related passages cluster predictably without network calls.
-    """
-
-    CONCEPTS = [
-        ("rag", "retrieval", "augmented", "generation", "hallucination", "citation", "grounding"),
-        ("faiss", "vector", "embedding", "chunk", "chunking", "index", "similarity", "overlap"),
-        ("cpu", "scheduling", "fcfs", "sjf", "round", "robin", "quantum", "waiting", "convoy"),
-        ("deadlock", "coffman", "mutual", "exclusion", "circular", "wait", "banker", "preemption"),
-    ]
-    HASH_DIMS = 64
-
-    def _embed(self, text: str) -> list[float]:
-        lowered = text.lower()
-        vec = [0.0] * (len(self.CONCEPTS) + self.HASH_DIMS)
-
-        # Strong semantic concept signals
-        for idx, keywords in enumerate(self.CONCEPTS):
-            score = sum(lowered.count(kw) for kw in keywords)
-            vec[idx] = float(score) * 3.0
-
-        # Trigram hashing fallback for finer discrimination
-        for i in range(max(len(lowered) - 2, 1)):
-            tri = lowered[i : i + 3]
-            digest = hashlib.md5(tri.encode("utf-8")).digest()
-            bucket = len(self.CONCEPTS) + (digest[0] % self.HASH_DIMS)
-            vec[bucket] += 0.25
-
-        norm = sum(x * x for x in vec) ** 0.5 or 1.0
-        return [x / norm for x in vec]
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [self._embed(t) for t in texts]
-
-    def embed_query(self, text: str) -> list[float]:
-        return self._embed(text)
+from tests.helpers import DeterministicKeywordEmbeddings
 
 
 @pytest.fixture(scope="session")

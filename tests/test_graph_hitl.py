@@ -23,7 +23,8 @@ from src.a2a_specialist import A2ASpecialistClient
 from src.crew import StudyCrewRunner
 from src.graph import StudyWorkflowOrchestrator, TeacherReviewDecision
 from src.rag import StudyMaterialRetriever, build_faiss_index, load_and_chunk_pdfs
-from tests.test_crew import (
+from tests.helpers import (
+    DeterministicKeywordEmbeddings,
     DeterministicMockCrewLLM,
     _build_approved_review_json,
     _build_flagged_review_json,
@@ -31,7 +32,6 @@ from tests.test_crew import (
     _build_mock_notes_json,
     _build_revised_quiz_json,
 )
-from tests.test_rag import DeterministicKeywordEmbeddings
 
 
 def _find_free_port() -> int:
