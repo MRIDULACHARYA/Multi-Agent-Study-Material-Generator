@@ -218,7 +218,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=["auto", "gemini", "heuristic"],
+        choices=["auto", "groq", "heuristic"],
         default=os.getenv("A2A_VERIFIER_MODE", "auto"),
         help="Verification engine mode for the specialist server.",
     )

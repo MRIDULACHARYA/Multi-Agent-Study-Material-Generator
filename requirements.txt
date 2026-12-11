@@ -3,7 +3,8 @@ python-dotenv>=1.0.1
 pydantic>=2.7.0
 pydantic-settings>=2.2.1
 
-# Gemini & LangChain RAG
+# Groq LLM (OpenAI-compatible) & Gemini Embeddings for LangChain RAG
+openai>=1.0.0
 google-genai>=1.0.0
 langchain>=0.3.0
 langchain-community>=0.3.0

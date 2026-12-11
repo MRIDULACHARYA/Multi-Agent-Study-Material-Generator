@@ -288,3 +288,79 @@ def test_a2a_client_handles_unreachable_server_and_timeout() -> None:
     finally:
         stop_event.set()
         t.join(timeout=2.0)
+
+
+def test_a2a_groq_verifier_wiring_and_structured_response(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_passages: list[dict],
+) -> None:
+    """Verify A2A specialist routes verification calls through Groq's OpenAI-compatible API."""
+    import json
+    import httpx
+    from openai import OpenAI
+    from src.a2a_specialist.verifier_logic import run_specialist_verification
+
+    captured: dict[str, str] = {}
+
+    def _mock_groq_handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        body = json.loads(request.content.decode("utf-8"))
+        captured["model"] = body["model"]
+        payload = {
+            "specialist_name": "Academic Evidence & Citation Specialist",
+            "protocol": "A2A",
+            "mode_used": "groq",
+            "overall_status": "APPROVED",
+            "item_verdicts": [
+                {
+                    "item_id": "NOTE-1",
+                    "item_type": "note_section",
+                    "verdict": "SUPPORTED",
+                    "citation_valid": True,
+                    "answer_accurate": True,
+                    "relevant_sources": ["[operating_systems_scheduling.pdf, p. 3]"],
+                    "supporting_evidence": "Four Coffman conditions.",
+                    "reasoning": "Verified against passage.",
+                    "recommended_action": "KEEP",
+                }
+            ],
+            "flagged_item_ids": [],
+            "summary": "Verified via Groq mock.",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "model": body["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": json.dumps(payload)},
+                        "finish_reason": "stop",
+                    }
+                ],
+            },
+        )
+
+    mock_openai = OpenAI(
+        api_key="gsk-mock-key",
+        base_url="https://api.groq.com/openai/v1",
+        http_client=httpx.Client(transport=httpx.MockTransport(_mock_groq_handler)),
+    )
+    monkeypatch.setattr("src.llm.groq_factory.get_groq_client", lambda **_: mock_openai)
+
+    req = A2AVerificationRequest(
+        topic="Deadlock Coffman Conditions",
+        passages=sample_passages,
+        study_notes={"topic": "Deadlocks", "sections": [{"section_id": "NOTE-1", "heading": "Deadlock", "explanation": "Four conditions", "citations": ["[operating_systems_scheduling.pdf, p. 3]"]}]},
+        quiz={"topic": "Deadlocks", "mcqs": [], "descriptive_questions": []},
+        verification_mode="groq",
+    )
+    res = run_specialist_verification(req)
+    assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert captured["model"] == "openai/gpt-oss-120b"
+    assert res.mode_used == "groq"
+    assert res.protocol == "A2A"
+    assert res.overall_status == "APPROVED"

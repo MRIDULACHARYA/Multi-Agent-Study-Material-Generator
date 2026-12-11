@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from src.crew.agents import (
     build_accuracy_reviewer_agent,
     build_content_analyst_agent,
-    build_crew_gemini_llm,
+    build_crew_groq_llm,
     build_quiz_creator_agent,
 )
 from src.crew.models import (
@@ -96,7 +96,7 @@ class StudyCrewRunner:
     def _get_llm(self) -> Any:
         if self.llm is not None:
             return self.llm
-        return build_crew_gemini_llm()
+        return build_crew_groq_llm()
 
     def _build_generation_crew(
         self,

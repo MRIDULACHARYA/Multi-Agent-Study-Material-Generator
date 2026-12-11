@@ -268,12 +268,9 @@ def verify_heuristic(request: A2AVerificationRequest) -> A2AVerificationResponse
     )
 
 
-def verify_with_gemini(request: A2AVerificationRequest) -> A2AVerificationResponse:
-    """Use Gemini 3.5 Flash-Lite as an independent fact-checking specialist over RAG passages."""
-    from src.llm.gemini_factory import get_gemini_llm
-
-    llm = get_gemini_llm(temperature=0.0)
-    structured_llm = llm.with_structured_output(A2AVerificationResponse)
+def verify_with_groq(request: A2AVerificationRequest) -> A2AVerificationResponse:
+    """Use Groq (openai/gpt-oss-120b) as an independent fact-checking specialist over RAG passages."""
+    from src.llm.groq_factory import invoke_groq_structured
 
     prompt = (
         "You are an independent Academic Evidence & Citation Verification Specialist communicating "
@@ -291,39 +288,44 @@ def verify_with_gemini(request: A2AVerificationRequest) -> A2AVerificationRespon
         f"STUDY NOTES:\n{json.dumps(request.study_notes, indent=2)}\n\n"
         f"QUIZ:\n{json.dumps(request.quiz, indent=2)}\n"
     )
-    result = structured_llm.invoke(prompt)
-    if isinstance(result, A2AVerificationResponse):
-        result.mode_used = "gemini"
-        result.protocol = "A2A"
-        return result
-    parsed = A2AVerificationResponse.model_validate(result)
-    parsed.mode_used = "gemini"
+    result = invoke_groq_structured(
+        prompt,
+        A2AVerificationResponse,
+        system_prompt="You are a strict academic evidence and citation verification specialist. Return valid JSON.",
+        temperature=0.0,
+    )
+    parsed = (
+        result
+        if isinstance(result, A2AVerificationResponse)
+        else A2AVerificationResponse.model_validate(result)
+    )
+    parsed.mode_used = "groq"
     parsed.protocol = "A2A"
     return parsed
 
 
 def run_specialist_verification(request: A2AVerificationRequest) -> A2AVerificationResponse:
-    """Run independent specialist verification in gemini, heuristic, or auto mode."""
+    """Run independent specialist verification in groq, heuristic, or auto mode."""
     mode = request.verification_mode
     env_override = os.getenv("A2A_VERIFIER_MODE", "").strip().lower()
-    if mode == "auto" and env_override in {"gemini", "heuristic"}:
+    if mode == "auto" and env_override in {"groq", "heuristic"}:
         mode = env_override  # type: ignore[assignment]
 
     if mode == "heuristic":
         return verify_heuristic(request)
 
-    if mode == "gemini":
-        return verify_with_gemini(request)
+    if mode == "groq":
+        return verify_with_groq(request)
 
-    # Auto mode: use Gemini when a real key is available, otherwise deterministic grounding verifier.
-    key = get_settings().gemini_api_key or os.getenv("GEMINI_API_KEY", "")
-    if key and key not in {"your_gemini_api_key_here", "dummy-test-key"}:
+    # Auto mode: use Groq when a real key is available, otherwise deterministic grounding verifier.
+    key = get_settings().groq_api_key or os.getenv("GROQ_API_KEY", "")
+    if key and key not in {"your_groq_api_key_here", "dummy-test-key"}:
         try:
-            return verify_with_gemini(request)
+            return verify_with_groq(request)
         except Exception:
             # Never crash verification on transient model parsing errors; fall back with audit note.
             fallback = verify_heuristic(request)
-            fallback.summary = f"[Gemini fallback -> heuristic] {fallback.summary}"
+            fallback.summary = f"[Groq fallback -> heuristic] {fallback.summary}"
             return fallback
 
     return verify_heuristic(request)

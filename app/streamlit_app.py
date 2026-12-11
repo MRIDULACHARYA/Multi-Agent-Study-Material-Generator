@@ -76,14 +76,23 @@ def _current_payload() -> dict[str, Any]:
 def _render_sidebar(settings: Any) -> tuple[str, str, str, bool]:
     st.sidebar.header("⚙️ Runtime & Connections")
 
+    has_groq = bool(
+        settings.groq_api_key
+        and settings.groq_api_key != "your_groq_api_key_here"
+    )
+    if has_groq:
+        st.sidebar.success(f"Groq API Key: Configured ({settings.groq_model})")
+    else:
+        st.sidebar.error("Groq API Key: Missing (.env or Colab Secrets)")
+
     has_gemini = bool(
         settings.gemini_api_key
         and settings.gemini_api_key != "your_gemini_api_key_here"
     )
     if has_gemini:
-        st.sidebar.success("Gemini API Key: Configured")
+        st.sidebar.success("Gemini Embeddings Key: Configured")
     else:
-        st.sidebar.error("Gemini API Key: Missing (.env or Colab Secrets)")
+        st.sidebar.error("Gemini Embeddings Key: Missing (.env or Colab Secrets)")
 
     a2a_url = st.sidebar.text_input("A2A Specialist URL", value=settings.a2a_server_url)
     a2a_ok, a2a_msg = _check_a2a_health(a2a_url)

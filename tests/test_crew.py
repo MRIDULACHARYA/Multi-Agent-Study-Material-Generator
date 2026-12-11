@@ -29,7 +29,7 @@ from src.crew import (
     StudyNotesOutput,
     build_accuracy_reviewer_agent,
     build_content_analyst_agent,
-    build_crew_gemini_llm,
+    build_crew_groq_llm,
     build_quiz_creator_agent,
 )
 from src.rag import StudyMaterialRetriever, build_faiss_index, load_and_chunk_pdfs
@@ -39,7 +39,7 @@ from tests.test_rag import DeterministicKeywordEmbeddings
 class DeterministicMockCrewLLM(BaseLLM):
     """Mock CrewAI BaseLLM that returns deterministic JSON responses per task stage."""
 
-    model: str = "mock-gemini-3.5-flash-lite"
+    model: str = "mock-groq-openai/gpt-oss-120b"
     responses: list[str] = Field(default_factory=list)
     call_log: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -334,16 +334,17 @@ def sample_retriever() -> StudyMaterialRetriever:
     return StudyMaterialRetriever(store, default_top_k=4)
 
 
-def test_three_distinct_agents_and_gemini_llm_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
-    from crewai.llms.providers.gemini.completion import GeminiCompletion
+def test_three_distinct_agents_and_groq_llm_wiring(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crewai.llms.providers.openai.completion import OpenAICompletion
 
-    monkeypatch.setenv("GEMINI_API_KEY", "dummy-test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-dummy-test-key")
     get_settings.cache_clear()
     try:
-        llm = build_crew_gemini_llm(api_key="dummy-test-key")
-        assert isinstance(llm, GeminiCompletion)
-        assert llm.provider == "gemini"
-        assert llm.model == "gemini-3.5-flash-lite"
+        llm = build_crew_groq_llm(api_key="gsk-dummy-test-key")
+        assert isinstance(llm, OpenAICompletion)
+        assert llm.provider == "openai"
+        assert llm.model == "openai/gpt-oss-120b"
+        assert llm.base_url == "https://api.groq.com/openai/v1"
     finally:
         get_settings.cache_clear()
 
@@ -355,9 +356,9 @@ def test_three_distinct_agents_and_gemini_llm_wiring(monkeypatch: pytest.MonkeyP
     assert roles == ["Content Analyst", "Quiz Creator", "Accuracy Reviewer"]
     assert len(set(roles)) == 3
     assert len({analyst.goal, creator.goal, reviewer.goal}) == 3
-    assert analyst.llm.model == "gemini-3.5-flash-lite"
-    assert creator.llm.model == "gemini-3.5-flash-lite"
-    assert reviewer.llm.model == "gemini-3.5-flash-lite"
+    assert analyst.llm.model == "openai/gpt-oss-120b"
+    assert creator.llm.model == "openai/gpt-oss-120b"
+    assert reviewer.llm.model == "openai/gpt-oss-120b"
     assert not analyst.allow_delegation
     assert not creator.allow_delegation
     assert not reviewer.allow_delegation
@@ -365,7 +366,7 @@ def test_three_distinct_agents_and_gemini_llm_wiring(monkeypatch: pytest.MonkeyP
 
 def test_crew_pipeline_with_rag_and_mocked_llm(sample_retriever: StudyMaterialRetriever) -> None:
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-3.5-flash-lite",
+        model="mock-groq-openai/gpt-oss-120b",
         responses=[
             _build_mock_notes_json(),
             _build_initial_quiz_with_unsupported_item_json(),
@@ -405,7 +406,7 @@ def test_crew_pipeline_with_rag_and_mocked_llm(sample_retriever: StudyMaterialRe
 
 def test_crew_revision_replaces_unsupported_question(sample_retriever: StudyMaterialRetriever) -> None:
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-3.5-flash-lite",
+        model="mock-groq-openai/gpt-oss-120b",
         responses=[
             _build_mock_notes_json(),
             _build_initial_quiz_with_unsupported_item_json(),
@@ -448,7 +449,7 @@ def test_async_crew_execution_and_revision(
 
     async def _run_async_flow() -> None:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-3.5-flash-lite",
+            model="mock-groq-openai/gpt-oss-120b",
             responses=[
                 _build_mock_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
@@ -490,7 +491,7 @@ def test_sync_crew_inside_running_event_loop_colab_compat(
 
     async def _inside_running_loop() -> CrewGenerationResult:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-3.5-flash-lite",
+            model="mock-groq-openai/gpt-oss-120b",
             responses=[
                 _build_mock_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
@@ -505,15 +506,21 @@ def test_sync_crew_inside_running_event_loop_colab_compat(
     assert result.quiz.mcqs[0].question_id == "MCQ-1"
 
 
-def test_live_crewai_with_gemini_if_configured() -> None:
-    """Optional live Gemini 3.5 Flash-Lite CrewAI smoke test when RUN_LIVE_GEMINI_TESTS=1 and a real key are set."""
-    if os.getenv("RUN_LIVE_GEMINI_TESTS") != "1":
-        pytest.skip("Set RUN_LIVE_GEMINI_TESTS=1 with a valid GEMINI_API_KEY to run live API tests.")
+def test_live_crewai_with_groq_if_configured() -> None:
+    """Optional live Groq (openai/gpt-oss-120b) CrewAI smoke test when RUN_LIVE_GROQ_TESTS=1."""
+    if os.getenv("RUN_LIVE_GROQ_TESTS") != "1":
+        pytest.skip("Set RUN_LIVE_GROQ_TESTS=1 with GROQ_API_KEY and GEMINI_API_KEY to run live API tests.")
     get_settings.cache_clear()
     settings = get_settings()
-    key = settings.gemini_api_key or os.getenv("GEMINI_API_KEY", "")
-    if not key or key in {"your_gemini_api_key_here", "dummy-test-key"}:
-        pytest.skip("GEMINI_API_KEY not configured; skipping live CrewAI + Gemini API test.")
+    groq_key = settings.groq_api_key or os.getenv("GROQ_API_KEY", "")
+    gemini_key = settings.gemini_api_key or os.getenv("GEMINI_API_KEY", "")
+    if (
+        not groq_key
+        or groq_key in {"your_groq_api_key_here", "dummy-test-key"}
+        or not gemini_key
+        or gemini_key in {"your_gemini_api_key_here", "dummy-test-key"}
+    ):
+        pytest.skip("GROQ_API_KEY or GEMINI_API_KEY (embeddings) not configured; skipping live CrewAI test.")
 
     paths = generate_all_samples()
     chunks = load_and_chunk_pdfs(paths, chunk_size=700, chunk_overlap=120)

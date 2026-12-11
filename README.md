@@ -42,7 +42,7 @@ General-purpose LLMs frequently hallucinate facts, fabricate page citations, or 
 
 1. Extract text page-by-page from uploaded PDFs while retaining `source` and 1-indexed `page` metadata.
 2. Index and retrieve semantically relevant chunks using **LangChain**, **Gemini Embeddings**, and **FAISS** (CPU-only, Colab-ready).
-3. Orchestrate three specialized **CrewAI** agents (**Content Analyst**, **Quiz Creator**, **Accuracy Reviewer**) using **Gemini 3.5 Flash-Lite**.
+3. Orchestrate three specialized **CrewAI** agents (**Content Analyst**, **Quiz Creator**, **Accuracy Reviewer**) powered by **Groq (`openai/gpt-oss-120b`)**.
 4. Run an independent verification specialist in a **separate FastAPI OS process** implementing the official **Agent-to-Agent (A2A) protocol**.
 5. Coordinate shared state, CrewAI-vs-A2A **conflict detection**, bounded auto-revision (max 2 retries), and **LangGraph `interrupt()` HITL approval**.
 6. Trigger **n8n** webhooks for persistent logging and real email delivery, then confirm arrival via **IMAP inbox verification**.
@@ -53,7 +53,8 @@ General-purpose LLMs frequently hallucinate facts, fabricate page citations, or 
 
 | Layer | Technology |
 | :--- | :--- |
-| **LLM & Embeddings** | Google Gemini API (`gemini-3.5-flash-lite`, `models/gemini-embedding-001`) |
+| **Generation LLM** | Groq API (`openai/gpt-oss-120b` via `https://api.groq.com/openai/v1`) |
+| **Embeddings** | Google Gemini API (`models/gemini-embedding-001`) |
 | **RAG & Vector Store** | LangChain (`langchain`, `langchain-google-genai`), `pypdf`, `faiss-cpu` |
 | **Multi-Agent Collaboration** | CrewAI (`Agent`, `Task`, `Crew`, `Process.sequential`) |
 | **External Agent Protocol** | Official `a2a-sdk` + FastAPI + Uvicorn (separate OS process) |
@@ -150,7 +151,9 @@ cp .env.example .env
 ```
 
 Required / optional variables:
-- `GEMINI_API_KEY`: Google Gemini API key (required for live LLM and embeddings).
+- `GROQ_API_KEY`: Groq API key for all generation tasks (CrewAI agents & A2A specialist). Obtain one from the [Groq Console](https://console.groq.com/keys).
+- `GROQ_MODEL`, `GROQ_BASE_URL`: Defaults to `openai/gpt-oss-120b` and `https://api.groq.com/openai/v1`.
+- `GEMINI_API_KEY`: Google Gemini API key (used **only** for RAG embeddings via `models/gemini-embedding-001`).
 - `A2A_SERVER_HOST`, `A2A_SERVER_PORT`, `A2A_SERVER_URL`: Defaults to `http://127.0.0.1:8001`.
 - `N8N_WEBHOOK_URL`, `N8N_WEBHOOK_SECRET`: Production webhook URL for your active n8n workflow.
 - `EMAIL_RECIPIENT`, `SMTP_*`, `IMAP_*`: Gmail/SMTP and IMAP App Password credentials for real delivery and inbox verification.
@@ -177,7 +180,7 @@ Required / optional variables:
 ## 10. Google Colab Execution
 
 Open [colab/run_in_colab.ipynb](colab/run_in_colab.ipynb) in Google Colab:
-1. Add `GEMINI_API_KEY` (and optionally `N8N_WEBHOOK_URL`, `EMAIL_RECIPIENT`, `SMTP_*`, `IMAP_*`) in Colab **Secrets**.
+1. Add `GROQ_API_KEY` (generation) and `GEMINI_API_KEY` (RAG embeddings), plus optionally `N8N_WEBHOOK_URL`, `EMAIL_RECIPIENT`, `SMTP_*`, `IMAP_*` in Colab **Secrets**.
 2. Run the cells in order to clone the repo, install CPU dependencies, start `scripts/run_a2a_server.py` as a background OS process, verify `/.well-known/agent-card.json`, and launch Streamlit via a `cloudflared` tunnel.
 
 ---
@@ -207,7 +210,8 @@ pytest -v
 
 ### Live External Service Tests (Opt-In)
 Live tests are explicitly skipped unless enabled with real credentials:
-- Live Gemini embeddings & CrewAI: `RUN_LIVE_GEMINI_TESTS=1 pytest -v` (with `GEMINI_API_KEY` set).
+- Live Groq CrewAI generation: `RUN_LIVE_GROQ_TESTS=1 pytest tests/test_crew.py -v` (with `GROQ_API_KEY` set).
+- Live Gemini embeddings RAG test: `pytest tests/test_rag.py -v` (runs `test_live_gemini_embeddings_if_configured` when `GEMINI_API_KEY` is set).
 - Live n8n/SMTP + IMAP inbox verification: `RUN_LIVE_EMAIL_TESTS=1 pytest tests/test_n8n_email.py -v` (with `EMAIL_RECIPIENT`, `IMAP_USER`, `IMAP_PASSWORD`, and `N8N_WEBHOOK_URL` or `SMTP_*` set).
 
 ---

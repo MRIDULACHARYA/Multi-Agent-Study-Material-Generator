@@ -136,29 +136,68 @@ def test_faiss_index_save_load_and_semantic_retrieval(
     assert "Passage 1 [operating_systems_scheduling.pdf, p. 3]" in formatted
 
 
-def test_gemini_factory_and_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify Gemini LLM/embedding factory wiring and missing-key validation."""
+def test_llm_factories_and_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify Groq generation + Gemini embedding factory wiring and key validation."""
+    from types import SimpleNamespace
+    import json
+    from pydantic import BaseModel
+
     from config.settings import Settings
-    from src.llm.gemini_factory import (
-        get_crewai_gemini_model_id,
-        get_gemini_embeddings,
-        get_gemini_llm,
+    import src.llm.gemini_factory as gemini_factory
+    from src.llm.groq_factory import (
+        get_groq_client,
+        get_groq_llm_config,
+        invoke_groq_structured,
     )
 
-    empty_settings = Settings(gemini_api_key="")
+    empty_groq = Settings(groq_api_key="", gemini_api_key="dummy-gemini")
+    with pytest.raises(ValueError, match="GROQ_API_KEY is missing"):
+        empty_groq.require_groq_key()
+
+    empty_gemini = Settings(groq_api_key="dummy-groq", gemini_api_key="")
     with pytest.raises(ValueError, match="GEMINI_API_KEY is missing"):
-        empty_settings.require_gemini_key()
+        empty_gemini.require_gemini_key()
 
-    default_settings = Settings(gemini_api_key="test-dummy-key-for-init")
-    assert default_settings.gemini_model == "gemini-3.5-flash-lite"
+    default_settings = Settings(groq_api_key="gsk-dummy-test-key", gemini_api_key="test-dummy-key-for-init")
+    assert default_settings.groq_model == "openai/gpt-oss-120b"
+    assert default_settings.groq_base_url == "https://api.groq.com/openai/v1"
     assert default_settings.gemini_embedding_model == "models/gemini-embedding-001"
+    assert not hasattr(gemini_factory, "get_gemini_llm")
+    assert not hasattr(default_settings, "gemini_model")
 
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-dummy-test-key")
     monkeypatch.setenv("GEMINI_API_KEY", "test-dummy-key-for-init")
-    llm = get_gemini_llm(api_key="test-dummy-key-for-init")
-    embeddings = get_gemini_embeddings(api_key="test-dummy-key-for-init")
-    assert llm.model == "gemini-3.5-flash-lite"
-    assert embeddings.model == "models/gemini-embedding-001"
-    assert get_crewai_gemini_model_id() == "gemini/gemini-3.5-flash-lite"
+    get_settings.cache_clear()
+    try:
+        groq_cfg = get_groq_llm_config(api_key="gsk-dummy-test-key")
+        assert groq_cfg["model"] == "openai/gpt-oss-120b"
+        assert groq_cfg["provider"] == "openai"
+        assert groq_cfg["base_url"] == "https://api.groq.com/openai/v1"
+
+        client = get_groq_client(api_key="gsk-dummy-test-key")
+        assert str(client.base_url).rstrip("/") == "https://api.groq.com/openai/v1"
+
+        embeddings = gemini_factory.get_gemini_embeddings(api_key="test-dummy-key-for-init")
+        assert embeddings.model == "models/gemini-embedding-001"
+
+        class _MiniSchema(BaseModel):
+            verdict: str
+
+        fake_client = SimpleNamespace(
+            beta=SimpleNamespace(
+                chat=SimpleNamespace(
+                    completions=SimpleNamespace(
+                        parse=lambda **_: SimpleNamespace(
+                            choices=[SimpleNamespace(message=SimpleNamespace(parsed=_MiniSchema(verdict="OK"), content=json.dumps({"verdict": "OK"})))]
+                        )
+                    )
+                )
+            )
+        )
+        parsed = invoke_groq_structured("test", _MiniSchema, client=fake_client)  # type: ignore[arg-type]
+        assert parsed.verdict == "OK"
+    finally:
+        get_settings.cache_clear()
 
 
 def test_live_gemini_embeddings_if_configured(sample_pdfs: list[Path]) -> None:

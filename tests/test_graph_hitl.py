@@ -233,7 +233,7 @@ def test_workflow_clean_path_pause_and_teacher_approval(
     live_a2a_url: str,
 ) -> None:
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-3.5-flash-lite",
+        model="mock-groq-openai/gpt-oss-120b",
         responses=[
             _grounded_notes_json(),
             _grounded_quiz_json(),
@@ -300,7 +300,7 @@ def test_conflict_detection_triggers_auto_revision_before_hitl(
     # Call 1-3: Initial generation (CrewAI approves MCQ-2 leniently, but MCQ-2 has page 99 -> A2A flags UNSUPPORTED!)
     # Call 4-6: Auto-revision triggered by conflict -> replaces MCQ-2 with grounded p. 2 question -> A2A approves!
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-3.5-flash-lite",
+        model="mock-groq-openai/gpt-oss-120b",
         responses=[
             _grounded_notes_json(),
             _build_initial_quiz_with_unsupported_item_json(),
@@ -356,7 +356,7 @@ def test_max_revisions_caps_retries_and_escalates_to_teacher_rejection(
 ) -> None:
     # Initial + 2 revision attempts ALL keep unsupported MCQ-2 (page 99).
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-3.5-flash-lite",
+        model="mock-groq-openai/gpt-oss-120b",
         responses=[
             # Initial crew
             _grounded_notes_json(),
@@ -421,7 +421,7 @@ def test_teacher_requests_revision_then_approves_same_thread(
     live_a2a_url: str,
 ) -> None:
     mock_llm = DeterministicMockCrewLLM(
-        model="mock-gemini-3.5-flash-lite",
+        model="mock-groq-openai/gpt-oss-120b",
         responses=[
             # Initial pass (all supported)
             _grounded_notes_json(),
@@ -488,7 +488,7 @@ def test_async_langgraph_workflow_with_conflict_and_hitl_resume(
 
     async def _run_colab_async_workflow() -> None:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-3.5-flash-lite",
+            model="mock-groq-openai/gpt-oss-120b",
             responses=[
                 _grounded_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
@@ -538,7 +538,7 @@ def test_sync_orchestrator_inside_running_event_loop_colab_compat(
 
     async def _run_sync_calls_inside_loop() -> tuple[str, str]:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-3.5-flash-lite",
+            model="mock-groq-openai/gpt-oss-120b",
             responses=[
                 _grounded_notes_json(),
                 _grounded_quiz_json(),
@@ -588,7 +588,7 @@ def test_regression_ainvoke_dispatches_native_async_nodes_and_never_calls_sync_c
 
     async def _verify_native_async_dispatch() -> None:
         mock_llm = DeterministicMockCrewLLM(
-            model="mock-gemini-3.5-flash-lite",
+            model="mock-groq-openai/gpt-oss-120b",
             responses=[
                 _grounded_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),

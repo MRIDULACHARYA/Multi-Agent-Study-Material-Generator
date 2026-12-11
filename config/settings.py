@@ -48,9 +48,13 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Gemini API
+    # Groq API (Generation LLM for CrewAI agents and A2A specialist)
+    groq_api_key: str = Field(default_factory=lambda: resolve_secret("GROQ_API_KEY", ""))
+    groq_model: str = Field(default="openai/gpt-oss-120b")
+    groq_base_url: str = Field(default="https://api.groq.com/openai/v1")
+
+    # Gemini API (Embeddings only for RAG FAISS index)
     gemini_api_key: str = Field(default_factory=lambda: resolve_secret("GEMINI_API_KEY", ""))
-    gemini_model: str = Field(default="gemini-3.5-flash-lite")
     gemini_embedding_model: str = Field(default="models/gemini-embedding-001")
 
     # RAG settings
@@ -81,8 +85,17 @@ class Settings(BaseSettings):
     imap_folder: str = Field(default="INBOX")
     execution_log_db_path: Path = Field(default=PROJECT_ROOT / "data" / "outputs" / "execution_logs.db")
 
+    def require_groq_key(self) -> str:
+        """Return the Groq API key or raise a clear configuration error."""
+        key = self.groq_api_key or resolve_secret("GROQ_API_KEY", "")
+        if not key or key == "your_groq_api_key_here":
+            raise ValueError(
+                "GROQ_API_KEY is missing. Set it in .env, environment variables, or Google Colab Secrets."
+            )
+        return key
+
     def require_gemini_key(self) -> str:
-        """Return the Gemini API key or raise a clear configuration error."""
+        """Return the Gemini API key (used for embeddings) or raise a clear configuration error."""
         key = self.gemini_api_key or resolve_secret("GEMINI_API_KEY", "")
         if not key or key == "your_gemini_api_key_here":
             raise ValueError(

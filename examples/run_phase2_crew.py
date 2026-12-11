@@ -49,7 +49,7 @@ def main() -> None:
         vector_store = build_faiss_index(chunks, embeddings=DeterministicKeywordEmbeddings())
         retriever = StudyMaterialRetriever(vector_store, default_top_k=args.top_k)
         llm = DeterministicMockCrewLLM(
-            model="mock-gemini-3.5-flash-lite",
+            model="mock-groq-openai/gpt-oss-120b",
             responses=[
                 _build_mock_notes_json(),
                 _build_initial_quiz_with_unsupported_item_json(),
@@ -58,7 +58,9 @@ def main() -> None:
         )
         runner = StudyCrewRunner(retriever=retriever, llm=llm, verbose=False)
     else:
-        get_settings().require_gemini_key()
+        settings = get_settings()
+        settings.require_groq_key()
+        settings.require_gemini_key()
         vector_store = build_faiss_index(chunks)
         retriever = StudyMaterialRetriever(vector_store, default_top_k=args.top_k)
         runner = StudyCrewRunner(retriever=retriever, verbose=True)

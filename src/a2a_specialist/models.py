@@ -18,7 +18,7 @@ class A2AVerificationRequest(BaseModel):
     study_notes: dict[str, Any] = Field(default_factory=dict)
     quiz: dict[str, Any] = Field(default_factory=dict)
     crew_review: Optional[dict[str, Any]] = None
-    verification_mode: Literal["auto", "gemini", "heuristic"] = "auto"
+    verification_mode: Literal["auto", "groq", "heuristic"] = "auto"
 
 
 class A2AItemVerdict(BaseModel):
@@ -40,7 +40,7 @@ class A2AVerificationResponse(BaseModel):
 
     specialist_name: str = "Academic Evidence & Citation Specialist"
     protocol: str = "A2A"
-    mode_used: Literal["gemini", "heuristic"] = "heuristic"
+    mode_used: Literal["groq", "heuristic"] = "heuristic"
     overall_status: Literal["APPROVED", "NEEDS_REVISION"]
     item_verdicts: list[A2AItemVerdict] = Field(default_factory=list)
     flagged_item_ids: list[str] = Field(default_factory=list)

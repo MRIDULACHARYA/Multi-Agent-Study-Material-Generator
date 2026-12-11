@@ -18,8 +18,8 @@ curl http://127.0.0.1:8001/.well-known/agent-card.json
 ```
 
 Modes:
-- `auto` (default): Uses Gemini 3.5 Flash-Lite when a valid `GEMINI_API_KEY` is configured, falling back to deterministic RAG evidence verification if unavailable.
-- `gemini`: Enforces Gemini 3.5 Flash-Lite verification.
+- `auto` (default): Uses Groq (`openai/gpt-oss-120b`) when a valid `GROQ_API_KEY` is configured, falling back to deterministic RAG evidence verification if unavailable.
+- `groq`: Enforces Groq (`openai/gpt-oss-120b`) verification.
 - `heuristic`: Uses offline deterministic evidence-grounding verification (ideal for zero-cost CI/unit testing).
 
 ## 2. Google Colab Execution (Background Process)

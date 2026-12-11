@@ -37,7 +37,7 @@ _ensure_writable_crewai_environment()
 from src.crew.agents import (
     build_accuracy_reviewer_agent,
     build_content_analyst_agent,
-    build_crew_gemini_llm,
+    build_crew_groq_llm,
     build_quiz_creator_agent,
 )
 from src.crew.crew_runner import StudyCrewRunner
@@ -66,6 +66,6 @@ __all__ = [
     "StudyNotesOutput",
     "build_accuracy_reviewer_agent",
     "build_content_analyst_agent",
-    "build_crew_gemini_llm",
+    "build_crew_groq_llm",
     "build_quiz_creator_agent",
 ]

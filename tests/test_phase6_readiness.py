@@ -25,6 +25,7 @@ def test_colab_notebook_is_valid_nbformat_and_complete() -> None:
         "git clone",
         "requirements.txt",
         "google.colab",
+        "GROQ_API_KEY",
         "GEMINI_API_KEY",
         "generate_samples.py",
         "scripts/run_a2a_server.py",
@@ -123,8 +124,11 @@ def test_readme_architecture_and_github_readiness() -> None:
     assert ".venv/" in gitignore
 
     env_example = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "GROQ_API_KEY=your_groq_api_key_here" in env_example
+    assert "GROQ_MODEL=openai/gpt-oss-120b" in env_example
     assert "GEMINI_API_KEY=your_gemini_api_key_here" in env_example
     assert "AIza" not in env_example
+    assert "gsk_" not in env_example
 
     assert (PROJECT_ROOT / "data" / "sample_docs" / "retrieval_augmented_generation.pdf").exists()
     assert (PROJECT_ROOT / "data" / "sample_docs" / "operating_systems_scheduling.pdf").exists()
@@ -134,6 +138,7 @@ def test_readme_architecture_and_github_readiness() -> None:
 def test_no_hardcoded_api_keys_in_source() -> None:
     secret_patterns = [
         re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),
+        re.compile(r"gsk_[0-9A-Za-z]{20,}"),
         re.compile(r"sk-[0-9A-Za-z]{20,}"),
     ]
     scan_dirs = ("app", "config", "src", "scripts", "colab", "n8n")

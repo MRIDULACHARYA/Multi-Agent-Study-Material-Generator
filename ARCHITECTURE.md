@@ -65,7 +65,8 @@ multi-agent-study-rag/
 │   ├── __init__.py
 │   ├── llm/
 │   │   ├── __init__.py
-│   │   └── gemini_factory.py        # Factory for Gemini LLM (LangChain/CrewAI) and Gemini Embeddings
+│   │   ├── groq_factory.py          # Factory for Groq generation LLM (CrewAI & A2A specialist)
+│   │   └── gemini_factory.py        # Factory for Gemini Embeddings (RAG FAISS vector store)
 │   ├── rag/
 │   │   ├── __init__.py
 │   │   ├── pdf_processor.py         # PDF text extraction (per-page) & metadata-preserving chunking
@@ -118,8 +119,9 @@ multi-agent-study-rag/
 ## 4. Module-by-Module Purpose
 
 ### Configuration & LLM Layer
-- **`config/settings.py`**: Centralizes configuration using environment variables (`.env` locally or `google.colab.userdata` in Colab): `GEMINI_API_KEY`, model names, chunk size/overlap, `A2A_SERVER_URL`, `N8N_WEBHOOK_URL`, and IMAP/SMTP settings. Guarantees zero hardcoded keys.
-- **`src/llm/gemini_factory.py`**: Builds configured Gemini LLM clients (for LangChain, CrewAI via LiteLLM/Google provider, and the A2A specialist) plus Gemini Embedding clients (`GoogleGenerativeAIEmbeddings`) so no local GPU or local embedding weights are required.
+- **`config/settings.py`**: Centralizes configuration using environment variables (`.env` locally or `google.colab.userdata` in Colab): `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL`, `GEMINI_API_KEY` (for embeddings), chunk size/overlap, `A2A_SERVER_URL`, `N8N_WEBHOOK_URL`, and IMAP/SMTP settings. Guarantees zero hardcoded keys.
+- **`src/llm/groq_factory.py`**: Builds OpenAI-compatible Groq clients and CrewAI `LLM` configuration (`openai/gpt-oss-120b` via `https://api.groq.com/openai/v1`) for CrewAI agents and the A2A specialist.
+- **`src/llm/gemini_factory.py`**: Builds Gemini Embedding clients (`GoogleGenerativeAIEmbeddings` with `models/gemini-embedding-001`) so no local GPU or local embedding weights are required.
 
 ### RAG Layer (`src/rag/`)
 - **`pdf_processor.py`**: Extracts text page-by-page from uploaded PDFs (using `pypdf`/`PyMuPDF`), normalizes whitespace, and splits into overlapping chunks while strictly preserving `source` (filename) and `page` (1-indexed page number) metadata.
@@ -136,7 +138,7 @@ multi-agent-study-rag/
 
 ### A2A Protocol Specialist (`src/a2a_specialist/`)
 - **`models.py`**: Defines the JSON payload contract sent over A2A (topic, retrieved evidence passages, generated questions, CrewAI reviewer status) and returned specialist verdicts (grounding score, supporting quote, verdict: `APPROVE` / `REVISE` / `REJECT`, rationale).
-- **`verifier_logic.py`**: Independent fact-checking and citation-grounding engine executed by the specialist process using Gemini and strict evidence comparison.
+- **`verifier_logic.py`**: Independent fact-checking and citation-grounding engine executed by the specialist process using Groq (`openai/gpt-oss-120b`) and strict evidence comparison.
 - **`server.py`**: Runs as a **separate OS process** (Uvicorn + A2A-compliant HTTP endpoints). Serves the Agent Card at `/.well-known/agent.json` and processes JSON-RPC `message/send` / task requests via the A2A protocol.
 - **`client.py`**: Used by LangGraph to fetch the remote Agent Card, verify capabilities, send A2A verification tasks over HTTP, and parse the specialist's structured response.
 
@@ -169,7 +171,7 @@ multi-agent-study-rag/
 We will build and verify the project step-by-step across 6 phases:
 
 1. **Phase 1 — Project Scaffold, Config & RAG Pipeline**
-   - Create `.env.example`, `.gitignore`, `requirements.txt`, `config/settings.py`, `src/llm/gemini_factory.py`, `src/rag/*`, and sample PDFs in `data/sample_docs/`.
+   - Create `.env.example`, `.gitignore`, `requirements.txt`, `config/settings.py`, `src/llm/groq_factory.py`, `src/llm/gemini_factory.py`, `src/rag/*`, and sample PDFs in `data/sample_docs/`.
    - **Test**: Run `tests/test_rag.py` to confirm PDF extraction, page/source metadata preservation, FAISS indexing, and relevant passage retrieval.
 2. **Phase 2 — CrewAI Multi-Agent Collaboration (3 Distinct Agents)**
    - Implement `src/crew/agents.py`, `tasks.py`, and `crew_runner.py`.

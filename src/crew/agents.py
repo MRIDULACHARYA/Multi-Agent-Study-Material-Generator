@@ -8,26 +8,23 @@ from typing import Any, Optional
 from crewai import LLM, Agent
 
 from config.settings import get_settings
-from src.llm.gemini_factory import get_crewai_gemini_model_id
+from src.llm.groq_factory import get_groq_llm_config
 
 
-def build_crew_gemini_llm(
+def build_crew_groq_llm(
     model: Optional[str] = None,
     temperature: float = 0.2,
     api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
 ) -> LLM:
-    """Create a CrewAI LLM instance backed by Gemini 3.5 Flash-Lite via existing config/factory."""
-    settings = get_settings()
-    resolved_key = api_key or settings.require_gemini_key()
-    if api_key is None:
-        os.environ.setdefault("GEMINI_API_KEY", resolved_key)
-        os.environ.setdefault("GOOGLE_API_KEY", resolved_key)
-
-    return LLM(
-        model=get_crewai_gemini_model_id(model),
-        api_key=resolved_key,
+    """Create a CrewAI LLM instance backed by Groq's OpenAI-compatible API."""
+    llm_config = get_groq_llm_config(
+        model=model,
         temperature=temperature,
+        api_key=api_key,
+        base_url=base_url,
     )
+    return LLM(**llm_config)
 
 
 def build_content_analyst_agent(llm: Any, verbose: bool = False) -> Agent:
