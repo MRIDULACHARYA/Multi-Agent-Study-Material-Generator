@@ -88,7 +88,11 @@ class Settings(BaseSettings):
 
     def require_groq_key(self) -> str:
         """Return the Groq API key or raise a clear configuration error."""
-        key = self.groq_api_key or resolve_secret("GROQ_API_KEY", "")
+        key = (
+            self.groq_api_key
+            if "groq_api_key" in self.model_fields_set
+            else (self.groq_api_key or resolve_secret("GROQ_API_KEY", ""))
+        )
         if not key or key == "your_groq_api_key_here":
             raise ValueError(
                 "GROQ_API_KEY is missing. Set it in .env, environment variables, or Google Colab Secrets."
@@ -97,7 +101,11 @@ class Settings(BaseSettings):
 
     def require_gemini_key(self) -> str:
         """Return the Gemini API key (used for embeddings) or raise a clear configuration error."""
-        key = self.gemini_api_key or resolve_secret("GEMINI_API_KEY", "")
+        key = (
+            self.gemini_api_key
+            if "gemini_api_key" in self.model_fields_set
+            else (self.gemini_api_key or resolve_secret("GEMINI_API_KEY", ""))
+        )
         if not key or key == "your_gemini_api_key_here":
             raise ValueError(
                 "GEMINI_API_KEY is missing. Set it in .env, environment variables, or Google Colab Secrets."

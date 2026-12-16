@@ -108,6 +108,9 @@ def test_llm_factories_and_settings_validation(monkeypatch: pytest.MonkeyPatch) 
         invoke_groq_structured,
     )
 
+    # Replicate Colab where real secrets may already exist in env/userdata.
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-live-colab-env-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-live-colab-env-key")
     empty_groq = Settings(groq_api_key="", gemini_api_key="dummy-gemini")
     with pytest.raises(ValueError, match="GROQ_API_KEY is missing"):
         empty_groq.require_groq_key()
@@ -115,6 +118,12 @@ def test_llm_factories_and_settings_validation(monkeypatch: pytest.MonkeyPatch) 
     empty_gemini = Settings(groq_api_key="dummy-groq", gemini_api_key="")
     with pytest.raises(ValueError, match="GEMINI_API_KEY is missing"):
         empty_gemini.require_gemini_key()
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("config.settings._read_colab_secret", lambda _: None)
+    with pytest.raises(ValueError, match="GROQ_API_KEY is missing"):
+        Settings(_env_file=None).require_groq_key()
 
     default_settings = Settings(groq_api_key="gsk-dummy-test-key", gemini_api_key="test-dummy-key-for-init")
     assert default_settings.groq_model == "openai/gpt-oss-120b"
