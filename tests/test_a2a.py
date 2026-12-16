@@ -253,7 +253,10 @@ def test_a2a_verification_flags_unsupported_and_uncited_items(
     assert by_id["DESC-2"].citation_valid is False
 
 
-def test_a2a_client_handles_unreachable_server_and_timeout() -> None:
+def test_a2a_client_handles_unreachable_server_and_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    default_client = A2ASpecialistClient()
+    assert default_client.timeout_seconds == 120.0
+
     unused_port = _find_free_port()
     dead_client = A2ASpecialistClient(base_url=f"http://127.0.0.1:{unused_port}", timeout_seconds=5.0)
     with pytest.raises(A2AConnectionError):
@@ -288,6 +291,38 @@ def test_a2a_client_handles_unreachable_server_and_timeout() -> None:
     finally:
         stop_event.set()
         t.join(timeout=2.0)
+
+    # Verify A2AClientTimeoutError during send_message maps to A2ATimeoutError (not A2AProtocolError)
+    from a2a.client.errors import A2AClientTimeoutError
+
+    class _FakeResolver:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        async def get_agent_card(self) -> object:
+            return object()
+
+    class _TimeoutA2AClient:
+        async def send_message(self, *_: object, **__: object):
+            if False:
+                yield None
+            raise A2AClientTimeoutError("Client Request timed out")
+
+        async def close(self) -> None:
+            return None
+
+    class _FakeClientFactory:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def create(self, *_: object) -> _TimeoutA2AClient:
+            return _TimeoutA2AClient()
+
+    monkeypatch.setattr("src.a2a_specialist.client.A2ACardResolver", _FakeResolver)
+    monkeypatch.setattr("src.a2a_specialist.client.ClientFactory", _FakeClientFactory)
+    req = A2AVerificationRequest(topic="Timeout test", verification_mode="heuristic")
+    with pytest.raises(A2ATimeoutError):
+        default_client.verify(req)
 
 
 def test_a2a_groq_verifier_wiring_and_structured_response(

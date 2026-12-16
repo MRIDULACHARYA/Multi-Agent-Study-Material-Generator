@@ -91,6 +91,8 @@ def get_groq_llm_config(
 def get_groq_client(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
+    timeout: float = 45.0,
+    max_retries: int = 1,
 ) -> OpenAI:
     """Create a synchronous OpenAI-compatible client pointed at Groq."""
     settings = get_settings()
@@ -98,6 +100,8 @@ def get_groq_client(
     return OpenAI(
         api_key=resolved_key,
         base_url=base_url or settings.groq_base_url,
+        timeout=timeout,
+        max_retries=max_retries,
     )
 
 

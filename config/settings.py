@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     a2a_server_host: str = Field(default="127.0.0.1")
     a2a_server_port: int = Field(default=8001)
     a2a_server_url: str = Field(default="http://127.0.0.1:8001")
+    a2a_timeout_seconds: float = Field(default=120.0, ge=5.0, le=600.0)
 
     # n8n Webhook
     n8n_webhook_url: str = Field(default="")

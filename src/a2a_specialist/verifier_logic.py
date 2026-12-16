@@ -272,21 +272,27 @@ def verify_with_groq(request: A2AVerificationRequest) -> A2AVerificationResponse
     """Use Groq (openai/gpt-oss-120b) as an independent fact-checking specialist over RAG passages."""
     from src.llm.groq_factory import invoke_groq_structured
 
+    compact_passages = [
+        {
+            "source": p.get("source"),
+            "page": p.get("page"),
+            "content": p.get("content", ""),
+        }
+        for p in request.passages
+    ]
     prompt = (
-        "You are an independent Academic Evidence & Citation Verification Specialist communicating "
-        "via the A2A protocol.\n\n"
-        "TASK:\n"
-        "Independently audit every study-note section (NOTE-*), MCQ (MCQ-*), and descriptive question (DESC-*) "
-        "against ONLY the supplied RAG source passages below.\n"
-        "- Verify factual accuracy of answers and explanations.\n"
-        "- Verify that each source filename and page number exists in the supplied passages and supports the item.\n"
-        "- Classify each item strictly as SUPPORTED, PARTIALLY_SUPPORTED, or UNSUPPORTED.\n"
+        "You are an Academic Evidence & Citation Verification Specialist (A2A protocol).\n"
+        "Audit every study-note section (NOTE-*), MCQ (MCQ-*), and descriptive question (DESC-*) "
+        "against ONLY the RAG passages below.\n"
+        "- Classify each item as SUPPORTED, PARTIALLY_SUPPORTED, or UNSUPPORTED.\n"
+        "- Verify source filename + page exist in passages and support the item.\n"
         "- Set recommended_action to KEEP, REVISE, or REJECT.\n"
-        "- Include every non-SUPPORTED item_id in flagged_item_ids and set overall_status accordingly.\n\n"
-        f"TOPIC: {request.topic}\n\n"
-        f"RAG PASSAGES:\n{json.dumps(request.passages, indent=2)}\n\n"
-        f"STUDY NOTES:\n{json.dumps(request.study_notes, indent=2)}\n\n"
-        f"QUIZ:\n{json.dumps(request.quiz, indent=2)}\n"
+        "- List every non-SUPPORTED item_id in flagged_item_ids and set overall_status.\n"
+        "- Keep reasoning and summary concise (1 sentence per item).\n\n"
+        f"TOPIC: {request.topic}\n"
+        f"RAG PASSAGES: {json.dumps(compact_passages, ensure_ascii=False)}\n"
+        f"STUDY NOTES: {json.dumps(request.study_notes, ensure_ascii=False)}\n"
+        f"QUIZ: {json.dumps(request.quiz, ensure_ascii=False)}\n"
     )
     result = invoke_groq_structured(
         prompt,

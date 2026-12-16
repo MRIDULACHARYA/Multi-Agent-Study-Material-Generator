@@ -195,7 +195,7 @@ def _render_home_tab(settings: Any, a2a_url: str) -> None:
 
                 st.write("🤖 Initializing CrewAI (3 agents), A2A client, and LangGraph...")
                 crew_runner = StudyCrewRunner(retriever=retriever, verbose=False)
-                a2a_client = A2ASpecialistClient(base_url=a2a_url, timeout_seconds=45.0)
+                a2a_client = A2ASpecialistClient(base_url=a2a_url)
                 orchestrator = StudyWorkflowOrchestrator(
                     retriever=retriever,
                     crew_runner=crew_runner,

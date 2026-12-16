@@ -9,7 +9,7 @@ from typing import Any, Coroutine, Optional, TypeVar
 
 import httpx
 from a2a.client import A2ACardResolver, ClientConfig, ClientFactory
-from a2a.client.errors import AgentCardResolutionError
+from a2a.client.errors import A2AClientTimeoutError, AgentCardResolutionError
 from a2a.helpers.proto_helpers import (
     get_artifact_text,
     get_data_parts,
@@ -115,11 +115,13 @@ class A2ASpecialistClient:
     def __init__(
         self,
         base_url: Optional[str] = None,
-        timeout_seconds: float = 30.0,
+        timeout_seconds: Optional[float] = None,
     ) -> None:
         settings = get_settings()
         self.base_url = (base_url or settings.a2a_server_url).rstrip("/")
-        self.timeout_seconds = timeout_seconds
+        self.timeout_seconds = (
+            timeout_seconds if timeout_seconds is not None else settings.a2a_timeout_seconds
+        )
 
     async def discover_agent_card_async(self) -> AgentCard:
         """Fetch and validate the specialist's Agent Card via /.well-known/agent-card.json."""
@@ -172,6 +174,10 @@ class A2ASpecialistClient:
             return _extract_response_from_events(events)
         except A2AClientError:
             raise
+        except A2AClientTimeoutError as exc:
+            raise A2ATimeoutError(
+                f"A2A verification request timed out after {self.timeout_seconds}s at {self.base_url}: {exc}"
+            ) from exc
         except httpx.TimeoutException as exc:
             raise A2ATimeoutError(
                 f"A2A verification request timed out after {self.timeout_seconds}s at {self.base_url}"
@@ -189,9 +195,14 @@ class A2ASpecialistClient:
                 f"A2A transport error communicating with {self.base_url}: {exc}"
             ) from exc
         except Exception as exc:
-            if "timeout" in str(exc).lower():
+            msg_lower = str(exc).lower()
+            if (
+                isinstance(exc.__cause__, httpx.TimeoutException)
+                or "timeout" in msg_lower
+                or "timed out" in msg_lower
+            ):
                 raise A2ATimeoutError(f"A2A request timed out: {exc}") from exc
-            if "connect" in str(exc).lower() or "refused" in str(exc).lower():
+            if "connect" in msg_lower or "refused" in msg_lower:
                 raise A2AConnectionError(f"A2A connection failed: {exc}") from exc
             raise A2AProtocolError(f"A2A verification protocol error: {exc}") from exc
 
