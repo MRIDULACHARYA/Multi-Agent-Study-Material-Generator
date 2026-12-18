@@ -1,0 +1,27 @@
+# Secrets & local environment
+.env
+.env.local
+
+# Virtual environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.crewai_cache/
+
+# Version control & docs noise
+.git/
+.gitignore
+*.log
+
+# Runtime artifacts (mounted via volume if needed)
+data/faiss_index/
+data/uploads/
+data/outputs/
+
+# OS files
+.DS_Store
+Thumbs.db

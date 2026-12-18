@@ -1,0 +1,77 @@
+services:
+  a2a-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: studymate-a2a-server
+    env_file:
+      - .env
+    environment:
+      A2A_SERVER_HOST: "0.0.0.0"
+      A2A_SERVER_PORT: "8001"
+    command:
+      - python
+      - scripts/run_a2a_server.py
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+      - --base-url
+      - http://a2a-server:8001
+      - --mode
+      - auto
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: studymate-streamlit
+    env_file:
+      - .env
+    environment:
+      A2A_SERVER_URL: http://a2a-server:8001
+      STREAMLIT_SERVER_HEADLESS: "true"
+      STREAMLIT_SERVER_ADDRESS: "0.0.0.0"
+      STREAMLIT_SERVER_PORT: "8501"
+    command:
+      - streamlit
+      - run
+      - app/streamlit_app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+    ports:
+      - "8502:8501"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      a2a-server:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
